@@ -4,7 +4,7 @@ import { formatBytes, formatCount, scanSummary } from "./report";
 import type { InspectionReport, ScanProgress } from "./report";
 import { groupReport } from "./groups";
 import type { GroupedReport, GroupSort } from "./groups";
-import { renderResults, renderAiToolList } from "./results";
+import { renderResults } from "./results";
 import {storageCopy} from "./locales/en-storage";
 import {workspacePages} from "./locales/en-workspace";
 import { renderStorageMap } from "./storage-map";
@@ -28,6 +28,7 @@ import { installWorkspace } from "./workspace";
 import { installShell } from "./shell";
 import "./shell.css";
 import {installUpdates} from "./updates";
+import "./updates.css";
 import {reportMessage} from "./legacy-messages";
 import aiCatalog from "./ai-catalog.json";
 import "./scan-coverage.css";
@@ -212,13 +213,10 @@ const search = element<HTMLInputElement>("#result-search");
 const caption = element<HTMLParagraphElement>("#result-caption");
 const sizeForm = element<HTMLFormElement>("#size-filter-form");
 const sortSelect = element<HTMLSelectElement>("#result-sort");
-const resultTools = element(".result-tools");
 const resultsHeader = element(".results-header");
 let groupSort: GroupSort = "size";
 function refreshFilteredList():void {
-  const list=currentView==="ai" && results.querySelector(".ai-list-results");
-  if(list && grouped)list.replaceWith(renderAiToolList(grouped,search.value,groupSort));
-  else renderCurrent();
+  renderCurrent(results.querySelector<HTMLElement>(".map-locations")?.dataset.selectedTool);
 }
 sortSelect.addEventListener("change", () => { groupSort = sortSelect.value as GroupSort; refreshFilteredList(); });
 const minimumInput = element<HTMLInputElement>("#minimum-gb");
@@ -307,6 +305,7 @@ function navigate(view: ResultView, tool?: string): void {
   const fromContent=main.contains(document.activeElement);
   navigationRevision++; currentView = view;
   if(changed&&(view==="projects"||view==="largest"))void refreshProjects();
+  if(tool)search.value="";
   renderCurrent(tool);
   if (changed) {
     main.scrollTop=0;
@@ -318,7 +317,6 @@ function renderCurrent(tool?: string): void {
   disposeSizeBrowser();
   renderScanLayout();
   workspace.show(currentView, lastReport, grouped);
-  if(!resultsHeader.contains(resultTools))resultsHeader.append(resultTools);
   element("#snapshot-banner").hidden = inArchive() || !lastReport || ["tools", "activity"].includes(currentView);
   freshness.set(lastReport?.sizeIndexId || null);
   if (lastReport) {
@@ -338,7 +336,7 @@ function renderCurrent(tool?: string): void {
   for(const tab of largeNav.querySelectorAll("button"))tab.setAttribute("aria-pressed",String(tab.dataset.largeMode===largeMode));
   archive!.panel.hidden=!showArchive;
   results.hidden=showArchive;
-  resultsHeader.hidden=showArchive || currentView==="ai";
+  resultsHeader.hidden=showArchive || (currentView==="ai" && !grouped?.ai.length);
   if(showArchive)archive!.open();
   for (const tab of viewButtons) tab.setAttribute("aria-pressed", String(tab.dataset.view === currentView));
   search.disabled = !lastReport && currentView!=="projects";
@@ -353,7 +351,7 @@ function renderCurrent(tool?: string): void {
   description.hidden = !description.textContent;
   const resultsTitle = element("#results-title");
   resultsTitle.textContent = currentView === "overview" ? "Scan summary" : currentView === "ai" ? "Your AI storage" : currentView === "details" ? "Scan coverage" : page.title;
-  resultsTitle.hidden = resultsTitle.textContent === page.title;
+  resultsTitle.hidden = currentView === "ai" || resultsTitle.textContent === page.title;
   element("#result-sort-label").hidden = currentView !== "ai" && currentView !== "projects";
   const projectCount=new Set([...discovery.projects.map(p=>pathKey(p.path)),...(grouped?.projects??[]).map(p=>pathKey(p.location))]).size;
   element("#project-count").textContent = grouped||projectCount ? formatCount(projectCount) : "—";
@@ -396,11 +394,13 @@ function renderCurrent(tool?: string): void {
     caption.textContent = activeScan ? "Inspecting files. Results will appear here." : "Your summary will appear here when the scan finishes.";
   }
   if(currentView==="ai"){
-    results.querySelector(".ai-list-tools")?.append(resultTools);
     const info=document.createElement("details");
     info.className="map-explorer";
     const title=document.createElement("summary");title.textContent=storageCopy.coverage;
-    info.append(title,workspace.coverage());
+    const sizeNote = document.createElement("p");
+    sizeNote.className = "hint";
+    sizeNote.textContent = storageCopy.mapSizeNote;
+    info.append(title,sizeNote,workspace.coverage());
     (results.querySelector(".ai-report-details")??results).append(info);
   }
   if(currentView==="projects"){

@@ -2,7 +2,7 @@
 
 Find out how much disk space your AI tools use. Roomit measures model libraries, chat history and other tool data locally on Windows and Apple Silicon Mac. You can open any reported location in Explorer or Finder.
 
-**[Download for Windows](https://github.com/tolgacetinkaya/roomit/releases/latest)** · **[Download the Apple Silicon test DMG](https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.4-macos-test.1/Roomit-0.4.4-macos-arm64.dmg)** · [Installation and updates](#installation-and-updates)
+**[Download for Windows](https://github.com/tolgacetinkaya/roomit/releases/latest)** · **[Download the Apple Silicon test DMG](https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.7-macos-test.1/Roomit-0.4.7-macos-arm64.dmg)** · [Installation and updates](#installation-and-updates)
 
 [![Roomit’s AI storage map showing 42 GB across three tools. Ollama occupies the largest sector at 36 GB.](docs/media/sample-storage.webp)](docs/media/sample-storage.webp)
 
@@ -55,7 +55,7 @@ Choose **New scan** to inspect a folder, disk or whole computer. You can exclude
 | Platform | What to download |
 | --- | --- |
 | Windows x64 | Choose the **portable EXE** to run Roomit directly, or the **setup EXE** for a per-user installation. Both require WebView2. [Downloads and checksums](https://github.com/tolgacetinkaya/roomit/releases/latest) |
-| Apple Silicon Mac, macOS 13+ | Open the **arm64 DMG**, drag Roomit into **Applications**, eject the disk image and launch the app. The test build is ad-hoc signed and has not been notarized. [Download the DMG](https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.4-macos-test.1/Roomit-0.4.4-macos-arm64.dmg) · [First launch and Mac testing](docs/MACOS-TESTING.md) |
+| Apple Silicon Mac, macOS 13+ | Open the **arm64 DMG**, drag Roomit into **Applications**, eject the disk image and launch the app. The test build is ad-hoc signed and has not been notarized. [Download the DMG](https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.7-macos-test.1/Roomit-0.4.7-macos-arm64.dmg) · [First launch and Mac testing](docs/MACOS-TESTING.md) |
 
 Roomit checks GitHub for published updates. You can also select **Roomit → Check for updates**. On Windows, portable users can download the latest portable EXE or approve running the installer. Windows packages have no Authenticode publisher certificate. Roomit verifies updater signatures separately. [Update guide](docs/RELEASING.md)
 

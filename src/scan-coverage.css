@@ -64,12 +64,5 @@
   .ai-map-overview .scan-readout {align-self:center}
   .ai-map-overview .map-body {grid-template-columns:minmax(150px,1fr) minmax(145px,1fr);gap:18px}
 }
-.ai-list-tools {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-block:20px 10px}
-.ai-list-tools .result-tools {max-width:100%}
-.ai-list-tools h3 {margin:0}
-.ai-list-tools .search-row,.ai-list-tools input {min-width:0}
 #snapshot-details > summary {display:list-item;padding-block:5px;cursor:pointer;color:var(--ink);font-weight:600}
 .snapshot-banner:has(#snapshot-details:not([open])) {padding-block:8px;margin-block:10px}
-@media (max-width:820px) {
-  .ai-list-tools .result-tools {width:100%;justify-content:flex-start}
-}

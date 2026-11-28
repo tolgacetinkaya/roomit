@@ -53,3 +53,12 @@ test('map labels show the final folder name and preserve full paths for explicit
   assert.equal(entry.name,'models');assert.equal(entry.path,path);
  }
 });
+
+test('colliding folder labels expand only far enough to distinguish the reveal targets',()=>{
+ const paths=['/Users/test/Library/Caches/OpenAI/ChatGPT','/Users/test/Library/Logs/OpenAI/ChatGPT','/Users/test/data/ChatGPT','/Users/test/other'];
+ const group={id:'ai:ChatGPT',title:'ChatGPT',logicalBytes:'4',sizeComplete:true,
+   items:paths.map(path=>({path,kind:'directory',logicalBytes:'1',sizeComplete:true}))};
+ const locations=aiMapTree({ai:[group]}).children[0].children;
+ assert.deepEqual(locations.map(n=>n.name),['Caches/OpenAI/ChatGPT','Logs/OpenAI/ChatGPT','data/ChatGPT','other']);
+ assert.deepEqual(locations.map(n=>n.path),paths);
+});

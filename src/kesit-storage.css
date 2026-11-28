@@ -80,10 +80,19 @@
 }
 .storage-tiles .storage-tile:hover {filter:brightness(.88)}
 .storage-tiles .storage-tile:focus-visible,.storage-tiles .storage-tile.legend-highlight {outline:3px solid var(--ink);outline-offset:-4px;z-index:1}
-.storage-map .map-detail {padding-inline-start:15px;border-inline-start:1px solid var(--line)}
+.storage-tiles .storage-tile[aria-pressed=true] {outline:2px solid var(--ink);outline-offset:-3px;z-index:1}
+.storage-map .map-item[aria-pressed=true] {background:var(--selected-surface);border-color:var(--line)}
 .storage-map .map-body:has(.storage-tiles[hidden]) {display:block}
-.storage-map .map-body:has(.storage-tiles[hidden]) .map-detail {border:0;padding:0}
+.map-locations .map-note:empty {margin:0}
+.ai-map-overview .storage-summary .storage-hero:has(.storage-plot) {grid-template-columns:minmax(0,1fr)}
+.map-location {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(130px,auto);align-items:center;gap:12px;padding-block:8px;border-top:1px solid var(--line)}
+.map-location > :first-child {justify-self:start;max-width:100%;overflow-wrap:anywhere;text-align:start}
+.map-location > strong {font-variant-numeric:tabular-nums}
+.map-location .reveal-actions {justify-self:end}
 @media(max-width:820px){
-  .storage-map .map-detail {border-inline-start:0;padding-inline-start:0}
   .storage-map .storage-tiles {max-width:440px}
+}
+@media(max-width:600px){
+  .map-location {grid-template-columns:minmax(0,1fr) auto}
+  .map-location .reveal-actions {grid-column:1/-1;justify-self:start}
 }

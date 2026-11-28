@@ -1,10 +1,10 @@
 import {Channel,invoke,isTauri} from "@tauri-apps/api/core";
-import {formatBytes} from "./report";
-import {updateProgress,updateInstallationCopy} from "./update-model";
-import {version as installedVersion} from "../package.json";
-import {updateCopy} from "./locales/en-updates";
-import {installMacUpdateMenu} from "./mac-update-menu";
-import "./updates.css";
+import {formatBytes} from "./report.ts";
+import {updateProgress,updateInstallationCopy} from "./update-model.ts";
+import pkg from "../package.json" with {type:"json"};
+import {updateCopy} from "./locales/en-updates.ts";
+import {installMacUpdateMenu} from "./mac-update-menu.ts";
+const installedVersion=pkg.version;
 interface Release {version:string;notes:string}
 interface Progress {phase:"downloading"|"installing";downloaded:number;total:number|null}
 
@@ -25,7 +25,8 @@ export function installUpdates(scanBusy:()=>boolean,onBusyChange:()=>void):{busy
   portableButtons.forEach(button=>button.hidden=!windows);
   let checking=false,manualRequested=false,installing=false,downloading=false,release:Release|null=null;
   const locked=()=>installing||downloading||confirmation.open;
-  function show(text:string):void {banner.hidden=false;message.textContent=text;}
+  let showingAvailability=false;
+  function show(text:string,availability=false):void {showingAvailability=availability;banner.hidden=false;message.textContent=text;}
   async function checkRelease(manual=false):Promise<void>{
     if(locked())return;
     if(manual){
@@ -36,8 +37,9 @@ export function installUpdates(scanBusy:()=>boolean,onBusyChange:()=>void):{busy
     checking=true;check.disabled=true;check.textContent="Checking for updates…";
     try{
       const found=await invoke<Release|null>("check_for_update");release=found;install.hidden=!found;
-      if(found){show(updateCopy.available(installedVersion,found.version));notes.textContent=found.notes;install.hidden=false;install.textContent="Review update…";}
+      if(found){show(updateCopy.available(installedVersion,found.version),true);notes.textContent=found.notes;install.textContent="Review update…";}
       else if(manualRequested){show(updateCopy.current(installedVersion));}
+      else if(showingAvailability){banner.hidden=true;message.textContent="";notes.textContent="";showingAvailability=false;}
     }catch(error){if(manualRequested){show(String(error));notes.textContent="You can try again from Roomit → Check for updates.";}}
     finally{checking=false;manualRequested=false;check.disabled=false;check.textContent="Check for updates";}
   }

@@ -3,19 +3,19 @@ import { pathName } from "./groups.ts";
 
 export interface MapNode { id: string; name: string; bytes: string; complete: boolean; path?: string; directory?: boolean; children?: MapNode[] }
 
-export function aiMapTree(groups: GroupedReport): MapNode {
+export function aiMapTree(groups: Pick<GroupedReport, "ai">): MapNode {
   const children = groups.ai.map(group => {
     const locations = group.items.map(item => ({id:item.path, name:pathName(item.path), bytes:item.logicalBytes,
       complete:item.sizeComplete, path:item.path, directory:item.kind === "directory"}));
-    const counts = new Map<string, number>();
-    for (const {name} of locations) {
-      const key = name.toLowerCase();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    for (const location of locations) {
-      if (counts.get(location.name.toLowerCase())! > 1) {
-        location.name = location.path.split(/[/\\]+/).filter(Boolean).slice(-2).join("/");
+    let candidates = locations.map(location => ({location, parts:location.path.split(/[/\\]+/).filter(Boolean)}));
+    for (let depth = 2; candidates.length > 1; depth++) {
+      const counts = new Map<string, number>();
+      for (const {location} of candidates) {
+        const key = location.name.toLowerCase();
+        counts.set(key, (counts.get(key) ?? 0) + 1);
       }
+      candidates = candidates.filter(({location, parts}) => counts.get(location.name.toLowerCase())! > 1 && parts.length >= depth);
+      for (const {location, parts} of candidates) location.name = parts.slice(-depth).join("/");
     }
     return {id:group.id, name:group.title, bytes:group.logicalBytes, complete:group.sizeComplete, children:locations};
   });

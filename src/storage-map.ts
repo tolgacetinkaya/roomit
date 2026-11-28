@@ -8,7 +8,7 @@ import type { SizedEntry } from "./report";
 import { pathName } from "./groups";
 import { aiMapTree, mapTiles, storageSeries, withRemainder } from "./map-model";
 import type { MapNode } from "./map-model";
-import type { GroupedReport } from "./groups";
+import type { GroupedReport, ResultGroup } from "./groups";
 import { revealActions } from "./reveal";
 import "./kesit-storage.css";
 
@@ -40,14 +40,14 @@ export function storageSummary(groups:GroupedReport|null, report:InspectionRepor
   if(!(report.scope==="ai" && report.aiToolId))counts.textContent+=" · "+formatCount(model.toolCount)+" "+(model.toolCount===1?copy.tool:copy.tools);
   const hero=document.createElement("div");hero.className="storage-hero";
   const headline=document.createElement("div");headline.className="readout-total";headline.append(size,counts);hero.append(headline);panel.append(scope,hero);
-  if(model.largestTool && !model.missing){
+  if(!compact && model.largestTool && !model.missing){
     const leader=document.createElement("p");leader.className="readout-leader";
     const name=document.createElement("strong");name.textContent=model.largestTool.title;
     const value=document.createElement("span");value.textContent=sizeLabel(model.largestTool.logicalBytes,model.largestTool.sizeComplete);
     leader.append(copy.largestTool+" · ",name," · ",value);
     headline.append(leader);
   }
-  if(compact && model.rows.length)return panel;
+  if(compact && model.rows.length && model.label!==copy.byType)return panel;
   if(!model.rows.length){
     if(!model.missing && !model.total && model.complete){const note=document.createElement("p");note.className="hint";note.textContent=report.aiToolId?copy.emptySize:copy.empty;panel.append(note);}
     return panel;
@@ -80,76 +80,155 @@ export function storageSummary(groups:GroupedReport|null, report:InspectionRepor
   }
   plot.append(label,bar,list);hero.append(plot);return panel;
 }
-export function renderStorageMap(groups:GroupedReport|null,indexId?:string,incomplete=false,initialTool?:string):HTMLElement {
-  const root=groups ? aiMapTree(groups) : {id:"ai",name:"AI data",bytes:"0",complete:true,children:[]} as MapNode;
-  root.complete &&= !incomplete;
-  const panel=document.createElement("section"); panel.className="storage-map panel"; panel.setAttribute("aria-label",copy.mapLabel);
-  const header=document.createElement("div"); header.className="panel-heading";
-  const title=document.createElement("div"); const h=document.createElement("h2");h.textContent=copy.mapHeading;
-  const sub=document.createElement("p");sub.className="hint";sub.textContent=copy.mapHint;title.append(h,sub);
-  const back=document.createElement("button");back.type="button";back.className="secondary map-back";back.textContent=copy.mapLevelUp;header.append(title,back);
-  const body=document.createElement("div");body.className="map-body";
-  const visual=document.createElement("div");visual.className="storage-tiles";
-  visual.setAttribute("role","group");visual.setAttribute("aria-label",copy.mapHeading);
-  const detail=document.createElement("div");detail.className="map-detail";
-  const crumb=document.createElement("p");crumb.className="map-crumb";
-  const list=document.createElement("div");list.className="map-list";
-  const note=document.createElement("p");note.className="hint map-note"; note.setAttribute("role","status");
-  const actions=document.createElement("div");
-  detail.append(crumb,list,actions,note);body.append(visual,detail);panel.append(header,body);
-  const caveat=document.createElement("p");caveat.className="hint map-caveat";caveat.textContent="Logical file sizes, not reclaimable space or unused data. Models, history, and settings are protected.";panel.append(caveat);
-  const stack:MapNode[]=[root];let revision=0;
-  const selectedTool=root.children?.find(node=>node.id===initialTool);
-  if(selectedTool)stack.push(selectedTool);
-  async function open(node:MapNode):Promise<void>{
-    const request=++revision;
-    if(!node.children && !node.directory){
-      actions.dataset.revealOwner="";actions.tabIndex=0;actions.replaceChildren(revealActions(node.path?[node.path]:[]));
-      note.textContent=node.path||"Smaller items are grouped on the map. Find every measured result in Large items.";
-      actions.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});return;
-    }
-    if(node.directory && !node.children){
-      if(!indexId || !isTauri()){note.textContent="Start a new desktop scan to explore subfolders.";return;}
-      note.textContent="Loading subfolders…";
-      try{
-        const entries=await invoke<SizedEntry[]>("map_children",{indexId,path:node.path});
-        if(request!==revision || !panel.isConnected)return;
-        node.children=withRemainder(entries.map(e=>({id:e.path,name:pathName(e.path),bytes:e.logicalBytes,complete:e.sizeComplete,path:e.path,directory:e.kind==="directory"})),node);
-      }catch(error){if(request===revision)note.textContent=String(error);return;}
-    }
-    if(request!==revision)return;stack.push(node);draw();back.focus({preventScroll:true});
+
+export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLElement, indexId?: string, initialTool?: string): HTMLElement {
+  const panel = document.createElement("section");
+  panel.className = "storage-map panel";
+  panel.setAttribute("aria-label", copy.mapLabel);
+  const title = document.createElement("h2");
+  title.textContent = copy.mapHeading;
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  panel.append(title, hint);
+  if (!tools?.length || !locations) {
+    hint.textContent = tools ? copy.noToolMatch : copy.mapEmpty;
+    if (locations) locations.hidden = true;
+    return panel;
   }
-  function draw():void{
-    const current=stack[stack.length-1];const nodes=current.children||[];
-    back.disabled=stack.length===1;crumb.textContent=stack.map(n=>n.name).join(" / ");crumb.title=current.path||crumb.textContent;
-    if(groups)crumb.append(" · ",sizeLabel(current.bytes,current.complete));
-    visual.replaceChildren();list.replaceChildren();actions.replaceChildren();note.textContent="";
-    if(current.path){actions.dataset.revealOwner="";actions.tabIndex=0;actions.append(revealActions([current.path]));}
-    const tiles=mapTiles(nodes);
-    visual.hidden=!tiles.length;
-    if(!tiles.length){
-      const empty=document.createElement("p");empty.className="map-empty";empty.textContent=groups?copy.mapEmptyLevel:copy.mapEmpty;list.append(empty);
+  const detail = locations;
+  detail.id = "map-locations";
+  detail.setAttribute("aria-labelledby", "map-location-heading");
+  const nodes = aiMapTree({ai: tools}).children ?? [];
+  hint.textContent = copy.mapHint;
+  const body = document.createElement("div");
+  body.className = "map-body";
+  const visual = document.createElement("div");
+  visual.className = "storage-tiles";
+  const legend = document.createElement("div");
+  legend.className = "map-list";
+  body.append(visual, legend);
+  panel.append(body);
+  const tiles = new Map<MapNode, HTMLButtonElement>();
+  for (const {node, x, y, width, height} of mapTiles(nodes)) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "storage-tile";
+    tile.title = copy.exploreTool(node.name, sizeLabel(node.bytes, node.complete));
+    tile.setAttribute("aria-label", tile.title);
+    const label = document.createElement("span");
+    label.className = "map-tile-label";
+    label.textContent = node.name;
+    tile.append(label);
+    Object.assign(tile.style, {left:x+"%", top:y+"%", width:width+"%", height:height+"%", backgroundColor:seriesColor(storageSeries(node.name))});
+    tiles.set(node, tile);
+    visual.append(tile);
+  }
+  visual.hidden = !tiles.size;
+  let stack: MapNode[] = [];
+  let revision = 0;
+  function drawLocations(): void {
+    const current = stack[stack.length - 1];
+    const header = document.createElement("div");
+    header.className = "panel-heading";
+    const heading = document.createElement("h3");
+    heading.id = "map-location-heading";
+    heading.textContent = stack.length === 1 ? copy.toolLocations(current.name) : stack.map(node => node.name).join(" / ");
+    header.append(heading);
+    if (stack.length > 1) {
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "secondary map-back";
+      back.textContent = copy.mapLevelUp;
+      back.onclick = () => {
+        revision++;
+        stack.pop();
+        drawLocations();
+        Array.from(detail.querySelectorAll<HTMLButtonElement>(".map-folder")).find(button => button.title === current.path)?.focus();
+      };
+      header.append(back);
     }
-    for(const [index,{node,x,y,width,height}] of tiles.entries()){
-      const owner=stack[1]??node;
-      const ink=seriesColor(storageSeries(owner.name));
-      const color=stack.length===1?ink:`color-mix(in srgb, ${ink} ${100-(index%5)*10}%, var(--panel))`;
-      const tile=document.createElement("button");tile.type="button";tile.className="storage-tile";
-      tile.setAttribute("aria-label",`${node.name}, ${sizeLabel(node.bytes,node.complete)}`);
-      tile.title=`${node.name} · ${sizeLabel(node.bytes,node.complete)}`;
-      const tileLabel=document.createElement("span");tileLabel.className="map-tile-label";
-      tileLabel.textContent=node.name;tile.append(tileLabel);
-      Object.assign(tile.style,{left:x+"%",top:y+"%",width:width+"%",height:height+"%",backgroundColor:color});
-      tile.addEventListener("click",()=>void open(node));visual.append(tile);
-      const row=document.createElement("button");row.type="button";row.className="map-item secondary";
-      const swatch=document.createElement("span");swatch.className="map-swatch";swatch.style.background=color;
-      const label=document.createElement("span");label.textContent=node.name;
-      const bytes=document.createElement("strong");bytes.textContent=sizeLabel(node.bytes,node.complete);
-      row.onpointerenter=row.onfocus=()=>tile.classList.add("legend-highlight");
-      row.onpointerleave=row.onblur=()=>tile.classList.remove("legend-highlight");
-      row.append(swatch,label,bytes);row.addEventListener("click",()=>void open(node));list.append(row);
+    const status = document.createElement("p");
+    status.className = "hint map-note";
+    status.setAttribute("role", "status");
+    if (!current.children?.length) status.textContent = copy.mapEmptyLevel;
+    detail.replaceChildren(header, status);
+    for (const child of current.children ?? []) {
+      const row = document.createElement("div");
+      row.className = "map-location";
+      const name = document.createElement(child.directory && indexId && isTauri() ? "button" : "span");
+      name.textContent = child.name;
+      name.title = child.path ?? child.name;
+      if (name instanceof HTMLButtonElement) {
+        name.type = "button";
+        name.className = "text-button map-folder";
+        name.onclick = async () => {
+          const request = ++revision;
+          if (!child.children) {
+            status.textContent = copy.loadingFolders;
+            try {
+              const entries = await invoke<SizedEntry[]>("map_children", {indexId, path:child.path});
+              if (request !== revision || !detail.isConnected) return;
+              child.children = withRemainder(entries.map(e => ({id:e.path, name:pathName(e.path), bytes:e.logicalBytes, complete:e.sizeComplete, path:e.path, directory:e.kind==="directory"})), child);
+            } catch (error) {
+              if (request === revision) status.textContent = String(error);
+              return;
+            }
+          }
+          stack.push(child);
+          drawLocations();
+          detail.querySelector<HTMLButtonElement>(".map-back")?.focus();
+        };
+      }
+      const bytes = document.createElement("strong");
+      bytes.textContent = sizeLabel(child.bytes, child.complete);
+      row.append(name, bytes);
+      if (child.path) {
+        row.dataset.revealOwner = "";
+        row.append(revealActions([child.path]));
+      }
+      detail.append(row);
     }
   }
-  back.addEventListener("click",()=>{revision++;if(stack.length>1)stack.pop();draw();if(stack.length===1)list.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});});
-  panel.addEventListener("keydown",e=>{if(e.key==="Escape"&&stack.length>1){e.preventDefault();back.click();back.focus();}});draw();return panel;
+  function select(node: MapNode): void {
+    revision++;
+    stack = [node];
+    detail.dataset.selectedTool = node.id;
+    for (const button of panel.querySelectorAll<HTMLButtonElement>("[data-tool]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.tool === node.id));
+    }
+    drawLocations();
+  }
+  detail.onkeydown = event => {
+    if (event.key === "Escape" && stack.length > 1) {
+      event.preventDefault();
+      detail.querySelector<HTMLButtonElement>(".map-back")?.click();
+    }
+  };
+  for (const node of nodes) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "map-item secondary";
+    const swatch = document.createElement("span");
+    swatch.className = "map-swatch";
+    swatch.style.backgroundColor = seriesColor(storageSeries(node.name));
+    const label = document.createElement("span");
+    label.textContent = node.name;
+    const size = document.createElement("strong");
+    size.textContent = sizeLabel(node.bytes, node.complete);
+    row.append(swatch, label, size);
+    legend.append(row);
+    row.dataset.tool = node.id;
+    row.setAttribute("aria-controls", detail.id);
+    row.onclick = () => select(node);
+    const tile = tiles.get(node);
+    if (tile) {
+      tile.dataset.tool = node.id;
+      tile.setAttribute("aria-controls", detail.id);
+      tile.onclick = row.onclick;
+      row.onpointerenter = row.onfocus = () => tile.classList.add("legend-highlight");
+      row.onpointerleave = row.onblur = () => tile.classList.remove("legend-highlight");
+    }
+  }
+  select(nodes.find(node => node.id === initialTool) ?? nodes[0]);
+  return panel;
 }

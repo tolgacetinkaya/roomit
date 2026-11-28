@@ -217,19 +217,21 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
   const aiBytes = grouped.ai.reduce((sum, group) => sum + BigInt(group.logicalBytes), 0n);
   if (view === "ai") {
     const scoped = report.scope === "ai" && Boolean(report.aiToolId);
-    const compareTools=!scoped && grouped.ai.length>1;
-    const overview=compareTools ? node("div","","ai-map-overview") : container;
-    if(compareTools)container.append(overview);
-    overview.append(storageSummary(grouped,report,undefined,compareTools));
+    const overview = node("div", "", "ai-map-overview");
+    overview.append(storageSummary(grouped, report, undefined, true));
+    container.append(overview);
     if (grouped.ai.length) {
-      const map = renderStorageMap(grouped,report.sizeIndexId,!report.totalSizeComplete||report.status!=="completed"||report.resultsTruncated,initialTool);
-      if (scoped && aiBytes !== BigInt(report.stats.totalLogicalBytes)) {
-        map.prepend(node("p",storageCopy.mapCoverage+" · "+formatBytes(String(aiBytes)),"hint"));
+      const visible = sortGroups(filterGroups(grouped.ai, query), sort);
+      const locations = node("section", "", "panel map-locations");
+      const map = renderStorageMap(visible, locations, report.sizeIndexId, initialTool);
+      if (visible.length && visible.length < grouped.ai.length) {
+        map.querySelector(".hint")?.prepend(storageCopy.filteredTools(visible.length, grouped.ai.length) + " ");
       }
-      if (scoped || grouped.ai.length === 1) {
-        const explorer = document.createElement("details"); explorer.className = "map-explorer";
-        explorer.append(node("summary",storageCopy.browse),map); container.append(explorer);
-      } else overview.append(map);
+      if (scoped && aiBytes !== BigInt(report.stats.totalLogicalBytes)) {
+        map.prepend(node("p", storageCopy.mapCoverage+" · "+formatBytes(String(aiBytes)), "hint"));
+      }
+      overview.append(map);
+      container.append(locations);
     }
   }
   if (view === "overview") {
@@ -276,9 +278,6 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
     container.append(section("AI tools", ai.length), ai.length ? paged(ai, group => groupCard(group, aiBytes)) : empty(query ? "No AI tools match your search." : "No recognized AI data found in this scope. Use New scan to select a custom folder."));
   }
   if (view === "ai") {
-    const listHeading = node("div", "", "ai-list-tools");
-    listHeading.append(node("h3", storageCopy.measuredTools));
-    container.append(listHeading, renderAiToolList(grouped, query, sort));
     const diagnostics = node("div", "", "ai-report-details");
     if (report.growth?.changes.length || report.growth?.note) {
       const changes = document.createElement("details");
@@ -302,18 +301,4 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
     if (protectedGroups.length) container.append(section("Protected data", protectedGroups.length), paged(protectedGroups, group => groupCard(group)));
   }
   return container;
-}
-
-export function renderAiToolList(grouped: GroupedReport, query: string, sort: GroupSort): HTMLElement {
-  const items = sortGroups(filterGroups(grouped.ai, query), sort);
-  const result = node("div", "", "ai-list-results");
-  const total = grouped.ai.reduce((sum, group) => sum + BigInt(group.logicalBytes), 0n);
-  if (items.length) {
-    const list = paged(items, group => groupCard(group, total));
-    list.classList.add("ai-tool-list");
-    result.append(list);
-  } else {
-    result.append(empty(query ? "No AI tools match your search." : "No recognized AI data found in this scope. Use New scan to select a custom folder."));
-  }
-  return result;
 }

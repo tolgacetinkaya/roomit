@@ -2,6 +2,19 @@ export type GpuStatus="measured"|"partial"|"warmingUp"|"noCounter"|"unavailable"
 export interface GpuReading {percent:number|null;status:GpuStatus;reason:string;measuredProcesses:number;totalProcesses:number}
 export interface ProcessRow { pid:number; name:string; toolId:string|null; cpuPercent:number|null; memoryBytes:string;gpu?:GpuReading;appId?:string;appName?:string;appCategory?:"ai"|"development"|"other" }
 export type ProcessSort="memory"|"cpu"|"gpu";
+export interface NetworkRow {name:string;receivedPerSecond:number|null;sentPerSecond:number|null}
+export function selectNetworkName(adapters: readonly NetworkRow[], selected: string): string {
+  if (adapters.some(adapter => adapter.name === selected)) return selected;
+  let name = "", busiest = 0;
+  for (const adapter of adapters) {
+    const traffic = (adapter.receivedPerSecond ?? 0) + (adapter.sentPerSecond ?? 0);
+    if (traffic > busiest) {
+      busiest = traffic;
+      name = adapter.name;
+    }
+  }
+  return name;
+}
 const memoryNumber=new Intl.NumberFormat("en-US");
 // RAM follows binary units. Disk sizes and the user's decimal GB filter use
 // their existing formatter; neither can be reused for physical/process memory.

@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {toolUsage,processPage,gpuText,formatMemory,memoryCapacity} from '../src/workspace-model.ts';
+import {toolUsage,processPage,gpuText,formatMemory,memoryCapacity,selectNetworkName} from '../src/workspace-model.ts';
 import {formatBytes} from '../src/report.ts';
+test('adapter selection waits for traffic, keeps a manual choice and recovers from removal',()=>{
+ const sample=(name,rx,tx)=>({name,receivedPerSecond:rx,sentPerSecond:tx});
+ let selected=selectNetworkName([sample('VPN',null,null),sample('Wi-Fi',null,null)],'');
+ assert.equal(selected,'');
+ selected=selectNetworkName([sample('VPN',0,0),sample('Wi-Fi',0,0)],selected);
+ assert.equal(selected,'');
+ const active=[sample('VPN',0,0),sample('Wi-Fi',0,100)];
+ assert.equal(selectNetworkName(active,selected),'Wi-Fi');
+ assert.equal(selectNetworkName(active,'VPN'),'VPN');
+ assert.equal(selectNetworkName(active,'Unplugged'),'Wi-Fi');
+ assert.equal(selectNetworkName([],'Wi-Fi'),'');
+});
 test('RAM uses binary units while storage keeps decimal GB',()=>{
  assert.equal(formatMemory('137438953472'),'128 GiB');
  assert.equal(formatMemory('137120000000'),'127.7 GiB');

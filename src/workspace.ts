@@ -8,12 +8,12 @@ import { toolLogo, toolId } from "./tool-logos";
 import { controlCopy } from "./locales/en-control";
 import { storageCopy } from "./locales/en-storage";
 import { storageOwners } from "./tool-storage";
-import { formatMemory, toolUsage, gpuText } from "./workspace-model";
+import { formatMemory, toolUsage, gpuText, selectNetworkName } from "./workspace-model";
 import {activityState,prioritizeTools,runningToolIds} from "./tool-activity";
 import {CPU_CEILING, OBSERVATION_MINUTES, RAM_FLOOR, observeToolMemory} from "./tool-memory";
 import type {ToolMemoryObservation} from "./tool-memory";
 import {toolMemoryCard} from "./tool-memory-card";
-import type { ProcessRow, GpuReading, ProcessSort } from "./workspace-model";
+import type { ProcessRow, GpuReading, ProcessSort, NetworkRow } from "./workspace-model";
 import {memoryMode,memoryBreakdown,recordUsage,validPercent} from "./resource-history";
 import type {MemoryMode,UsagePoint} from "./resource-history";
 import {renderResourceCards,memoryText} from "./resource-cards";
@@ -26,7 +26,6 @@ import type {ProcessTableState} from "./process-table";
 export type WorkspaceView="control"|"tools"|"activity";
 interface InstalledTool {id:string;name:string;kind:string;installations:string[];dataPaths:string[];evidence:string[];sharesCodexStorage?:boolean}
 interface Inventory {tools:InstalledTool[];supportedCount:number;warnings:string[]}
-interface NetworkRow {name:string;receivedPerSecond:number|null;sentPerSecond:number|null}
 interface Snapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;memoryTotal:string;memoryAvailable?:string;memoryInstalled?:string|null;processes:ProcessRow[];appGpu?:{appId:string;reading:GpuReading}[];networks:NetworkRow[];gpuStatus:string;gpuAi?:GpuReading;gpuTools?:{toolId:string;reading:GpuReading}[];appNetworkStatus:string}
 const el=(tag:string,text="",cls=""):HTMLElement=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 const percent=(n:number|null)=>n===null?"Measuring…":`${n.toLocaleString("en-US",{maximumFractionDigits:1})}%`;
@@ -106,12 +105,8 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     if(!visible())return;
     if(toolsList&&renderedToolState!==toolStateKey()){renderTools();return;}
     for (const [id, card] of memoryCards) card.update(observations.get(id));
-    if(metrics){
-      const available=snapshot?.networks||[];
-      if(!available.some(n=>n.name===networkName))networkName=[...available].sort((a,b)=>(b.receivedPerSecond||0)+(b.sentPerSecond||0)-(a.receivedPerSecond||0)-(a.sentPerSecond||0))[0]?.name||"";
-
-      redrawCharts();
-    }
+    redrawCharts();
+    updateNetwork();
     if(sampleLabel)sampleLabel.textContent=monitorError?`Measurement unavailable: ${monitorError}`:paused?"Live monitoring paused.":snapshot?`Latest sample ${new Date(snapshot.sampledAtMs).toLocaleTimeString("en-US")} · Every 2 seconds` : "Collecting first sample…";
     for(const card of container.querySelectorAll<HTMLElement>("[data-tool-usage]")){
       const id=card.dataset.toolUsage!, usage=toolUsage(snapshot?.processes||[],id);
@@ -205,7 +200,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
         }
         if(scopedTo(owner)||group){
           const view=document.createElement("button");view.type="button";view.className="text-button";
-          view.textContent=shared?storageCopy.viewShared:"View scanned data";view.onclick=()=>navigate("ai",shared?group?.id:undefined);actions.append(view);
+          view.textContent=shared?storageCopy.viewShared:"View scanned data";view.onclick=()=>navigate("ai",group?.id);actions.append(view);
         }
         card.append(actions);
       }
@@ -225,27 +220,29 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       notes.className="catalog-note";
       notes.append(el("summary","About these measurements"),processGpuNote,el("p","Group totals include all processes. CPU is a share of device capacity. RAM can include pages shared by multiple processes.","hint"));
       processes.append(processTable.element,notes);
-      const networks=el("div","","network-list"),label=document.createElement("label");label.textContent="Network adapter ";
-      networkSelect=document.createElement("select");networkSelect.setAttribute("aria-label","Network adapter");
-      networkSelect.onchange=()=>{networkName=networkSelect!.value;updateLive();};label.append(networkSelect);
-      networkReading=el("div","","network-rates");networkStatus=el("p","","hint");
-      networks.append(el("h3","Device network traffic"),label,networkReading);
-      notes.append(networkStatus);processes.prepend(networks);
     }
     processGpuNote!.textContent=gpuNote()+" Groups show their busiest GPU engine; child GPU percentages may not add up to the group value.";
     const gpuReadings=new Map((snapshot.appGpu||[]).map(g=>[g.appId,g.reading]));
     for(const gpu of snapshot.gpuTools||[])if(!gpuReadings.has(`tool:${gpu.toolId}`))gpuReadings.set(`tool:${gpu.toolId}`,gpu.reading);
     processTable.update({groups:groupProcesses(snapshot.processes,gpuReadings,toolNames),query:processQuery,scope,sort:processSort,totalMemory:snapshot.memoryTotal,mode:displayMode,error:monitorError});
-    const names=snapshot.networks.map(n=>n.name);
-    if(JSON.stringify([...networkSelect!.options].map(o=>o.value))!==JSON.stringify(names))networkSelect!.replaceChildren(...names.map(name=>new Option(name,name)));
-    networkSelect!.value=networkName;
-    const network=snapshot.networks.find(n=>n.name===networkName);
-    networkReading!.replaceChildren();
+  }
+  function updateNetwork():void{
+    if(!networkSelect || !networkReading || !networkStatus)return;
+    const adapters=snapshot?.networks ?? [];
+    networkName=selectNetworkName(adapters,networkName);
+    const names=adapters.map(n=>n.name);
+    if(JSON.stringify([...networkSelect.options].map(o=>o.value))!==JSON.stringify(names))networkSelect.replaceChildren(...names.map(name=>new Option(name,name)));
+    // Before any traffic is measured, preview the first adapter without pinning it.
+    const displayedName=networkName || names[0] || "";
+    networkSelect.value=displayedName;
+    networkSelect.disabled=!names.length;
+    const network=adapters.find(n=>n.name===displayedName);
+    networkReading.replaceChildren();
     for(const [label,value] of [["Download",network?.receivedPerSecond],["Upload",network?.sentPerSecond]] as const){
       const tile=el("div");tile.append(el("span",label),el("strong",monitorError||!network?"Unavailable":rate(value??null)));
-      networkReading!.append(tile);
+      networkReading.append(tile);
     }
-    networkStatus!.textContent=snapshot.appNetworkStatus;
+    networkStatus.textContent=snapshot?.appNetworkStatus ?? "";
   }
   function gpuNote():string{
     return monitorError?`GPU unavailable: no live measurement. ${monitorError}`:`GPU · ${(snapshot?.gpuStatus||"Waiting for measurement").replace(/\.+$/,"")}. GPU usage is measured on this device, not on cloud model servers. Missing values do not mean zero. Partial percentages are measured lower bounds.`;
@@ -298,7 +295,17 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       const filters=el("div","","activity-filters");const search=document.createElement("input");search.type="search";search.placeholder="Search Chrome, Docker, tool, or PID…";search.setAttribute("aria-label","Search processes");search.value=processQuery;search.oninput=()=>{processQuery=search.value;processState.page=0;renderProcesses();};
       const sort=document.createElement("select");sort.setAttribute("aria-label","Process sort order");sort.add(new Option("RAM: high to low","memory"));sort.add(new Option("CPU: high to low","cpu"));sort.add(new Option("GPU: high to low","gpu"));sort.value=processSort;sort.onchange=()=>{processSort=sort.value as ProcessSort;processState.page=0;renderProcesses();};
       const filter=document.createElement("select");filter.setAttribute("aria-label","Process scope");filter.add(new Option("AI & development","workspace"));filter.add(new Option("AI only","ai"));filter.add(new Option("All processes","all"));filter.value=scope;filter.onchange=()=>{scope=processScope(filter.value);title.textContent=scope==="all"?"Running apps and processes":scope==="ai"?"Running AI apps":"Running AI & development apps";try{localStorage.setItem("roomit-process-scope",scope);}catch{}processState.page=0;renderProcesses();};filters.append(search,sort,filter);
-      processes=el("div");panel.append(heading,filters,processes);container.append(panel);renderProcesses();
+      processes=el("div");panel.append(heading,filters,processes);
+      const networks=el("section","","network-list"),label=document.createElement("label");
+      const networkHeading=el("h2","Device network traffic");
+      networkHeading.id="device-network-heading";
+      networks.setAttribute("aria-labelledby",networkHeading.id);
+      label.textContent="Network adapter ";
+      networkSelect=document.createElement("select");networkSelect.setAttribute("aria-label","Network adapter");
+      networkSelect.onchange=()=>{networkName=networkSelect!.value;updateNetwork();};label.append(networkSelect);
+      networkReading=el("div","","network-rates");networkStatus=el("p","","hint");
+      networks.append(networkHeading,label,networkReading,networkStatus);
+      container.append(panel,networks);
     }
     updateLive();
   }

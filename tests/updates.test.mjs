@@ -4,6 +4,51 @@ import {updateProgress,updateInstallationCopy} from '../src/update-model.ts';
 import {reportMessage} from '../src/legacy-messages.ts';
 import {mockIPC, mockWindows} from '@tauri-apps/api/mocks';
 import {installMacUpdateMenu} from '../src/mac-update-menu.ts';
+import {installUpdates} from '../src/updates.ts';
+
+test('automatic checks announce a new release and clear its notice if withdrawn', async t => {
+  const elements = new Map();
+  globalThis.window = {crypto: globalThis.crypto};
+  globalThis.isTauri = true;
+  globalThis.document = {
+    hidden: false,
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, {hidden:true, textContent:'', addEventListener() {}});
+      return elements.get(id);
+    },
+  };
+  globalThis.addEventListener = () => {};
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.isTauri;
+    delete globalThis.document;
+    delete globalThis.addEventListener;
+  });
+  t.mock.getter(navigator, 'platform', () => 'Win32');
+  t.mock.timers.enable({apis:['setTimeout', 'setInterval']});
+  const calls = [];
+  let latest = {version:'1.2.3', notes:'Updated storage map'};
+  mockIPC(command => { calls.push(command); return latest; });
+  installUpdates(() => false, () => {});
+  const banner = elements.get('update-banner'), install = elements.get('install-update');
+  const message = elements.get('update-message'), notes = elements.get('update-notes');
+
+  t.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  assert.equal(banner.hidden, false);
+  assert.equal(install.hidden, false);
+  assert.match(message.textContent, /1\.2\.3 is available/);
+  assert.equal(notes.textContent, latest.notes);
+
+  latest = null;
+  t.mock.timers.tick(6 * 60 * 60 * 1000);
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ['check_for_update', 'check_for_update']);
+  assert.equal(banner.hidden, true);
+  assert.equal(install.hidden, true);
+  assert.equal(message.textContent, '');
+  assert.equal(notes.textContent, '');
+});
 
 test('the Mac application menu opens the manual check from a minimized window', async t => {
   globalThis.window = {crypto: globalThis.crypto};
