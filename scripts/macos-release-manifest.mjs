@@ -10,6 +10,8 @@ const build=JSON.parse(fs.readFileSync(path.join(directory,'Roomit-build.json'),
 if(build.target!=='aarch64-apple-darwin'||!/^\d+\.\d+\.\d+$/.test(build.version))throw Error('Expected a versioned Apple Silicon build.');
 const version=build.version;
 if(!tag.startsWith(`v${version}-`)&&tag!==`v${version}`)throw Error('Release tag does not match the built version.');
+const notarized=build.appleSigning==='Developer ID; notarized and stapled';
+if(!notarized && tag===`v${version}`)throw Error('A stable Mac release requires a notarized package. Use a prerelease tag for an ad-hoc test build.');
 const digest=file=>createHash('sha256').update(fs.readFileSync(path.join(directory,file))).digest('hex');
 for(const record of build.files){
   if(path.basename(record.file)!==record.file||digest(record.file)!==record.sha256)throw Error('Build artifact checksum mismatch.');
@@ -17,7 +19,8 @@ for(const record of build.files){
 const archive=`Roomit-${version}-macos-arm64.app.tar.gz`;
 const signature=fs.readFileSync(path.join(directory,archive+'.sig'),'utf8').trim();
 if(!Buffer.from(signature,'base64').toString('utf8').includes('signature'))throw Error('Missing updater signature.');
-const manifest={version,notes:'Apple Silicon Mac test build. Install in Applications. Updates require confirmation. GPU measurement is unavailable on macOS. This test app is ad-hoc signed and not Apple notarized.',pub_date:new Date().toISOString(),platforms:{'darwin-aarch64':{signature,url:`https://github.com/tolgacetinkaya/roomit/releases/download/${tag}/${archive}`}}};
+const notes=notarized?'Apple Silicon release. Signed with Developer ID and notarized by Apple. Install in Applications. Updates require confirmation.':'Apple Silicon Mac test build. Install in Applications. Updates require confirmation. GPU measurement is unavailable on macOS. This test app is ad-hoc signed and not Apple notarized.';
+const manifest={version,notes,pub_date:new Date().toISOString(),platforms:{'darwin-aarch64':{signature,url:`https://github.com/tolgacetinkaya/roomit/releases/download/${tag}/${archive}`}}};
 fs.writeFileSync(path.join(directory,'latest-macos.json'),JSON.stringify(manifest,null,2)+'\n');
 const files=[`Roomit-${version}-macos-arm64.dmg`,archive,archive+'.sig','latest-macos.json','Roomit-build.json','READ-ME-FIRST.md'];
 fs.writeFileSync(path.join(directory,'SHA256SUMS.txt'),files.map(f=>`${digest(f)}  ${f}`).join('\n')+'\n');

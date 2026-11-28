@@ -1,6 +1,8 @@
 import {Channel,invoke,isTauri} from "@tauri-apps/api/core";
 import {formatBytes} from "./report";
 import {updateProgress,updateInstallationCopy} from "./update-model";
+import {version as installedVersion} from "../package.json";
+import {updateCopy} from "./locales/en-updates";
 import "./updates.css";
 interface Release {version:string;notes:string}
 interface Progress {phase:"downloading"|"installing";downloaded:number;total:number|null}
@@ -28,8 +30,8 @@ export function installUpdates(scanBusy:()=>boolean,onBusyChange:()=>void):{busy
     if(manual){show("Checking GitHub releases…");install.hidden=true;notes.textContent="";}
     try{
       const found=await invoke<Release|null>("check_for_update");release=found;install.hidden=!found;
-      if(found){show(`Roomit ${found.version} is available`);notes.textContent=found.notes;install.hidden=false;install.textContent="Review update…";}
-      else if(manual){show("You are up to date. No newer release is available.");}
+      if(found){show(updateCopy.available(installedVersion,found.version));notes.textContent=found.notes;install.hidden=false;install.textContent="Review update…";}
+      else if(manual){show(updateCopy.current(installedVersion));}
     }catch(error){if(manual){show(String(error));notes.textContent="You can try again from Roomit → Check for updates.";}}
     finally{checking=false;check.disabled=false;check.textContent="Check for updates";}
   }
