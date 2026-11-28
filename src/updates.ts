@@ -3,6 +3,7 @@ import {formatBytes} from "./report";
 import {updateProgress,updateInstallationCopy} from "./update-model";
 import {version as installedVersion} from "../package.json";
 import {updateCopy} from "./locales/en-updates";
+import {installMacUpdateMenu} from "./mac-update-menu";
 import "./updates.css";
 interface Release {version:string;notes:string}
 interface Progress {phase:"downloading"|"installing";downloaded:number;total:number|null}
@@ -22,18 +23,23 @@ export function installUpdates(scanBusy:()=>boolean,onBusyChange:()=>void):{busy
   document.getElementById("update-confirm-copy")!.textContent=copy.body;
   document.getElementById("update-portable-hint")!.hidden=!windows;
   portableButtons.forEach(button=>button.hidden=!windows);
-  let checking=false,installing=false,downloading=false,release:Release|null=null;
+  let checking=false,manualRequested=false,installing=false,downloading=false,release:Release|null=null;
   const locked=()=>installing||downloading||confirmation.open;
   function show(text:string):void {banner.hidden=false;message.textContent=text;}
   async function checkRelease(manual=false):Promise<void>{
-    if(checking||locked())return;checking=true;check.disabled=true;check.textContent="Checking for updates…";
-    if(manual){show("Checking GitHub releases…");install.hidden=true;notes.textContent="";}
+    if(locked())return;
+    if(manual){
+      manualRequested=true;show("Checking GitHub releases…");install.hidden=true;notes.textContent="";
+      banner.scrollIntoView({block:"nearest"});
+    }
+    if(checking)return;
+    checking=true;check.disabled=true;check.textContent="Checking for updates…";
     try{
       const found=await invoke<Release|null>("check_for_update");release=found;install.hidden=!found;
       if(found){show(updateCopy.available(installedVersion,found.version));notes.textContent=found.notes;install.hidden=false;install.textContent="Review update…";}
-      else if(manual){show(updateCopy.current(installedVersion));}
-    }catch(error){if(manual){show(String(error));notes.textContent="You can try again from Roomit → Check for updates.";}}
-    finally{checking=false;check.disabled=false;check.textContent="Check for updates";}
+      else if(manualRequested){show(updateCopy.current(installedVersion));}
+    }catch(error){if(manualRequested){show(String(error));notes.textContent="You can try again from Roomit → Check for updates.";}}
+    finally{checking=false;manualRequested=false;check.disabled=false;check.textContent="Check for updates";}
   }
   check.onclick=()=>{document.querySelector<HTMLDetailsElement>("#app-menu")!.open=false;void checkRelease(true);};
   dismiss.onclick=()=>{if(!locked())banner.hidden=true;};
@@ -74,6 +80,9 @@ export function installUpdates(scanBusy:()=>boolean,onBusyChange:()=>void):{busy
     finally{installing=false;install.disabled=false;check.disabled=false;dismiss.disabled=false;portableButtons.forEach(b=>b.disabled=false);bar.hidden=true;onBusyChange();}
   };
   if(isTauri()){
+    if(/Mac/i.test(navigator.platform)){
+      void installMacUpdateMenu(()=>void checkRelease(true)).catch(error=>console.error("Could not configure the macOS update menu",error));
+    }
     setTimeout(()=>void checkRelease(),5000);
     const interval=setInterval(()=>{if(!document.hidden)void checkRelease();},6*60*60*1000);
     addEventListener("pagehide",()=>clearInterval(interval),{once:true});

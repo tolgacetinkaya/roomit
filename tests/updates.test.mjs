@@ -2,6 +2,40 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {updateProgress,updateInstallationCopy} from '../src/update-model.ts';
 import {reportMessage} from '../src/legacy-messages.ts';
+import {mockIPC, mockWindows} from '@tauri-apps/api/mocks';
+import {installMacUpdateMenu} from '../src/mac-update-menu.ts';
+
+test('the Mac application menu opens the manual check from a minimized window', async t => {
+  globalThis.window = {crypto: globalThis.crypto};
+  t.after(() => { delete globalThis.window; });
+  mockWindows('main');
+  const calls = [];
+  let item;
+  mockIPC((command, args) => {
+    calls.push(command);
+    switch (command) {
+      case 'plugin:menu|create_default': return [1, 'menu'];
+      case 'plugin:menu|items': return [[2, 'app', 'Submenu'], [3, 'edit', 'Submenu']];
+      case 'plugin:menu|insert':
+        assert.equal(args.rid, 2);
+        assert.equal(args.position, 1);
+        [item] = args.items;
+        assert.equal(item.text, 'Check for Updates…');
+        return;
+      case 'plugin:menu|set_as_app_menu': return null;
+      case 'plugin:window|is_minimized': return true;
+      case 'plugin:window|unminimize':
+      case 'plugin:window|set_focus': return;
+      default: assert.fail(command);
+    }
+  });
+  await installMacUpdateMenu(() => calls.push('manual check'));
+  assert.equal(calls.at(-1), 'plugin:menu|set_as_app_menu');
+  await item.handler.onmessage('activate');
+  assert.deepEqual(calls.slice(-4), [
+    'plugin:window|is_minimized', 'plugin:window|unminimize', 'plugin:window|set_focus', 'manual check'
+  ]);
+});
 
 test('Mac update consent describes app replacement while Windows retains portable installer warning',()=>{
   const mac=updateInstallationCopy(false), windows=updateInstallationCopy(true);
