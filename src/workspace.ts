@@ -6,6 +6,8 @@ import type { GroupedReport } from "./groups";
 import { storageSummary } from "./storage-map";
 import { toolLogo, toolId } from "./tool-logos";
 import { controlCopy } from "./locales/en-control";
+import { storageCopy } from "./locales/en-storage";
+import { storageOwners } from "./tool-storage";
 import { formatMemory, toolUsage, gpuText } from "./workspace-model";
 import {activityState,prioritizeTools,runningToolIds} from "./tool-activity";
 import {CPU_CEILING, OBSERVATION_MINUTES, RAM_FLOOR, observeToolMemory} from "./tool-memory";
@@ -22,7 +24,7 @@ import {groupProcesses,processScope} from "./process-groups";
 import {createProcessTable} from "./process-table";
 import type {ProcessTableState} from "./process-table";
 export type WorkspaceView="control"|"tools"|"activity";
-interface InstalledTool {id:string;name:string;kind:string;installations:string[];dataPaths:string[];evidence:string[]}
+interface InstalledTool {id:string;name:string;kind:string;installations:string[];dataPaths:string[];evidence:string[];sharesCodexStorage?:boolean}
 interface Inventory {tools:InstalledTool[];supportedCount:number;warnings:string[]}
 interface NetworkRow {name:string;receivedPerSecond:number|null;sentPerSecond:number|null}
 interface Snapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;memoryTotal:string;memoryAvailable?:string;memoryInstalled?:string|null;processes:ProcessRow[];appGpu?:{appId:string;reading:GpuReading}[];networks:NetworkRow[];gpuStatus:string;gpuAi?:GpuReading;gpuTools?:{toolId:string;reading:GpuReading}[];appNetworkStatus:string}
@@ -46,7 +48,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     }
     for(const tool of inventory.tools){
       const row=el("div","","coverage-tool");
-      const state=measured.has(tool.id)?"Measured":tool.dataPaths.length?"Outside measured results":"No known data folder found";
+      const state=measured.has(tool.id)?"Measured":tool.sharesCodexStorage && measured.has("codex")?storageCopy.sharedMeasured:tool.sharesCodexStorage?storageCopy.sharedCodex:tool.dataPaths.length?"Outside measured results":"No known data folder found";
       row.append(toolLogo(tool.id,18),el("span",tool.name),el("small",state));
       coveragePanel.append(row);
     }
@@ -172,13 +174,6 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       badge.title=isRunning?"A process is running on this device. This does not necessarily mean an AI request is being processed.":"Installation evidence and live running status are separate.";heading.append(toolLogo(tool.id),copy,badge);
       const usage=el("p","","tool-live");usage.dataset.toolUsage=tool.id;
       const gpu=el("p","GPU · Waiting for measurement","tool-gpu");gpu.dataset.toolGpu=tool.id;
-      const measured=groups?.ai.filter(g=>toolId(g.title)===tool.id)||[];
-      const storage=measured.reduce((s,g)=>s+BigInt(g.logicalBytes),0n);
-      const scoped = report?.scope === "ai" && report.aiToolId === tool.id;
-      const bytes=el("div","","tool-storage");bytes.append(el("span",scoped?"Latest app scan":"Scanned data"),el("strong",scoped&&report?sizeLabel(report.stats.totalLogicalBytes,report.totalSizeComplete&&report.status==="completed"):measured.length?sizeLabel(storage.toString(),Boolean(report?.totalSizeComplete)&&!report?.resultsTruncated&&measured.every(g=>g.sizeComplete)):"Not measured yet"));
-      const actions=el("div","","tool-scan-actions");
-      if(scanTool){const scan=document.createElement("button");scan.type="button";scan.className="secondary";scan.textContent="Scan app data";scan.dataset.scanTool=tool.id;scan.setAttribute("aria-label",`Scan ${tool.name} app data`);scan.disabled=scanBlocked();scan.title="Scan known data locations only. Replaces the latest saved scan; files stay unchanged.";scan.onclick=()=>scanTool(tool.id);actions.append(scan);}
-      if(scoped||measured.length){const view=document.createElement("button");view.type="button";view.className="text-button";view.textContent="View scanned data";view.onclick=()=>navigate("ai");actions.append(view);}
       const details=document.createElement("details");details.className="tool-evidence";details.open=opened.has(tool.id);const summary=document.createElement("summary");summary.textContent="Discovery evidence and locations";details.append(summary);
       for(const evidence of tool.evidence)details.append(el("p",evidence,"hint"));
       if(!tool.evidence.length&&!tool.installations.length)details.append(el("p","A data folder is not proof of installation. It may remain from a previous installation.","hint"));
@@ -187,9 +182,34 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       details.append(revealActions(paths));
       const memory = toolMemoryCard(tool.name, openGraphs.has(tool.id));
       memoryCards.set(tool.id, memory);
-      card.append(heading,usage,gpu,memory.element,bytes);
-      if(tool.id==="codex"||tool.id==="claude-code") card.append(categoryPanel(tool.id,report));
-      card.append(actions,details);toolsList.append(card);
+      card.append(heading,usage,gpu,memory.element);
+      const groupFor = (id:string) => groups?.ai.find(group => toolId(group.title) === id);
+      const scopedTo = (id:string) => report?.scope === "ai" && report.aiToolId === id;
+      for (const owner of storageOwners(tool, Boolean(groupFor(tool.id)) || scopedTo(tool.id))) {
+        const shared = owner !== tool.id;
+        const group = groupFor(owner);
+        const size = scopedTo(owner) && report ? sizeLabel(report.stats.totalLogicalBytes, report.totalSizeComplete && report.status === "completed")
+          : group ? sizeLabel(group.logicalBytes, Boolean(report?.totalSizeComplete) && group.sizeComplete) : storageCopy.unmeasured;
+        const label = shared ? storageCopy.sharedCodex : tool.sharesCodexStorage ? storageCopy.chatgptOnly : scopedTo(owner) ? "Latest app scan" : "Scanned data";
+        const bytes = el("div","","tool-storage");
+        bytes.append(el("span",label),el("strong",size));
+        card.append(bytes);
+        if(tool.id==="codex"||tool.id==="claude-code") card.append(categoryPanel(tool.id,report));
+        const actions=el("div","","tool-scan-actions");
+        if(scanTool){
+          const scan=document.createElement("button");scan.type="button";scan.className="secondary";
+          scan.textContent=shared?storageCopy.scanShared:"Scan app data";scan.dataset.scanTool=owner;
+          scan.setAttribute("aria-label",shared?storageCopy.scanShared:`Scan ${tool.name} app data`);scan.disabled=scanBlocked();
+          scan.title="Scan known data locations only. Replaces the latest saved scan; files stay unchanged.";
+          scan.onclick=()=>scanTool(owner);actions.append(scan);
+        }
+        if(scopedTo(owner)||group){
+          const view=document.createElement("button");view.type="button";view.className="text-button";
+          view.textContent=shared?storageCopy.viewShared:"View scanned data";view.onclick=()=>navigate("ai",shared?group?.id:undefined);actions.append(view);
+        }
+        card.append(actions);
+      }
+      card.append(details);toolsList.append(card);
     }
     if(focusedCard&&focusIndex>=0){const restored=[...toolsList.querySelectorAll<HTMLElement>("article[data-tool-id]")].find(card=>card.dataset.toolId===focusedCard.dataset.toolId);restored?.querySelectorAll<HTMLElement>("button,summary,a,input,select")[focusIndex]?.focus({preventScroll:true});}
     updateLive();
