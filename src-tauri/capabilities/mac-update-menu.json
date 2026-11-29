@@ -1,0 +1,7 @@
+{
+  "identifier": "mac-update-menu",
+  "description": "Bring the Roomit window forward for a manual update check.",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "permissions": ["core:window:allow-unminimize", "core:window:allow-set-focus"]
+}

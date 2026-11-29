@@ -71,6 +71,32 @@ replace a deployed public key casually: existing apps trust the old key.
 Versions predating this release do not contain an updater. Their users must
 download v0.4.0 once. Subsequent signed releases can be installed from the app.
 
+## Notarized Apple Silicon releases
+
+Run this on an Apple Silicon Mac using the reviewed release checkout, Xcode
+command-line tools, the Rust ARM64 target and the dependencies from `npm ci`.
+Select the individual or organization that will sign Roomit's official downloads.
+Install its **Developer ID Application** certificate with its private key in the
+Mac keychain. Set `APPLE_SIGNING_IDENTITY` to the full identity name from
+`security find-identity -v -p codesigning`. For notarization, configure an
+App Store Connect team API key via `APPLE_API_KEY` (key ID), `APPLE_API_ISSUER`
+and `APPLE_API_KEY_PATH` (absolute path to the private .p8 file outside the repo).
+
+Run `bash scripts/package-macos.sh release`. Tauri signs the app with hardened
+runtime and obtains its notarization ticket. The script then submits the signed
+DMG, staples its ticket and checks Gatekeeper acceptance of both outputs.
+The package and build record are under `artifacts/macos-release/vVERSION/`.
+Sign the updater archive from that directory using Roomit's existing updater key,
+then run the manifest and signature verification commands below with the release
+directory and stable tag `vVERSION`. Use a new version for an already published
+release. Upload the verified assets before advancing the Mac update feed.
+
+For first-launch acceptance, download the published DMG in a browser on a Mac
+that has never approved this build, drag Roomit to Applications, eject the DMG
+and launch from Applications with the default Gatekeeper settings. A standard
+internet-download confirmation is expected. Opening Privacy & Security to
+override a block is a failed release check.
+
 ## Apple Silicon test releases
 
 The `Apple Silicon test package` workflow runs native tests on `macos-15` arm64,

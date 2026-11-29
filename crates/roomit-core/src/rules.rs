@@ -32,6 +32,7 @@ impl Context {
 #[derive(Default)]
 pub(crate) struct Evidence {
     dotnet: bool, node: bool, python: bool, rust: bool, java: bool,
+    pub git_marker: bool,
 }
 impl Evidence {
     pub fn observe_file(&mut self, path: &Path) {
@@ -43,8 +44,14 @@ impl Evidence {
         self.java |= matches!(name, "build.gradle" | "build.gradle.kts" | "pom.xml");
     }
     pub fn ecosystems(&self) -> Vec<&'static str> {
-        [(self.dotnet, ".NET"), (self.node, "Node.js"), (self.python, "Python"), (self.rust, "Rust"), (self.java, "Java / Gradle")]
-            .into_iter().filter_map(|(present, name)| present.then_some(name)).collect()
+        let mut result: Vec<_> = [(self.dotnet, ".NET"), (self.node, "Node.js"), (self.python, "Python"), (self.rust, "Rust"), (self.java, "Java / Gradle")]
+            .into_iter().filter_map(|(present, name)| present.then_some(name)).collect();
+        if result.is_empty() && self.git_marker { result.push("Git"); }
+        result
+    }
+    pub fn node_output(&self, path: &Path) -> bool {
+        self.node && matches!(path.file_name().and_then(|n| n.to_str()),
+            Some("dist" | "build" | "coverage" | ".next" | ".nuxt" | ".svelte-kit" | ".output" | ".turbo"))
     }
 }
 
@@ -83,6 +90,7 @@ pub(crate) fn directory_rule(path: &Path, context: Context, evidence: &Evidence)
                 ".jan" | "Jan" => Some(AiTool::Other("Jan")),
                 ".copilot" => Some(AiTool::Other("GitHub Copilot")),
                 "windsurf" | "Windsurf" => Some(AiTool::Other("Windsurf")),
+                "Open Design" | "OpenDesign" => Some(AiTool::Other("Open Design")),
                 "Claude" => Some(AiTool::Other("Claude")),
                 "anythingllm-desktop" | "AnythingLLM" => Some(AiTool::Other("AnythingLLM")),
                 "Antigravity" => Some(AiTool::Other("Antigravity")),

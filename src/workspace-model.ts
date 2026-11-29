@@ -2,6 +2,19 @@ export type GpuStatus="measured"|"partial"|"warmingUp"|"noCounter"|"unavailable"
 export interface GpuReading {percent:number|null;status:GpuStatus;reason:string;measuredProcesses:number;totalProcesses:number}
 export interface ProcessRow { pid:number; name:string; toolId:string|null; cpuPercent:number|null; memoryBytes:string;gpu?:GpuReading;appId?:string;appName?:string;appCategory?:"ai"|"development"|"other" }
 export type ProcessSort="memory"|"cpu"|"gpu";
+export interface NetworkRow {name:string;receivedPerSecond:number|null;sentPerSecond:number|null}
+export function selectNetworkName(adapters: readonly NetworkRow[], selected: string): string {
+  if (adapters.some(adapter => adapter.name === selected)) return selected;
+  let name = "", busiest = 0;
+  for (const adapter of adapters) {
+    const traffic = (adapter.receivedPerSecond ?? 0) + (adapter.sentPerSecond ?? 0);
+    if (traffic > busiest) {
+      busiest = traffic;
+      name = adapter.name;
+    }
+  }
+  return name;
+}
 const memoryNumber=new Intl.NumberFormat("en-US");
 // RAM follows binary units. Disk sizes and the user's decimal GB filter use
 // their existing formatter; neither can be reused for physical/process memory.
@@ -26,14 +39,15 @@ export function gpuText(reading?:GpuReading):string {
   if(!reading)return "Unavailable";
   if(reading.status==="noProcess")return "No running processes";
   if(reading.status==="warmingUp")return "Waiting for measurement";
-  if((reading.status==="measured"||reading.status==="partial")&&reading.percent!==null&&Number.isFinite(reading.percent)&&reading.percent>=0&&reading.percent<=100){
-    const value=`${reading.percent.toLocaleString("en-US",{maximumFractionDigits:1})}%`;
+  const percent=gpuUsagePercent(reading);
+  if(percent!==null){
+    const value=`${percent.toLocaleString("en-US",{maximumFractionDigits:1})}%`;
     return reading.status==="partial"?`At least ${value} · partial`:value;
   }
   return "Unavailable";
 }
-function gpuSortValue(reading?:GpuReading):number {
-  return reading&&(reading.status==="measured"||reading.status==="partial")&&reading.percent!==null&&Number.isFinite(reading.percent)&&reading.percent>=0&&reading.percent<=100?reading.percent:-1;
+export function gpuUsagePercent(reading?:GpuReading):number|null {
+  return reading&&(reading.status==="measured"||reading.status==="partial")&&reading.percent!==null&&Number.isFinite(reading.percent)&&reading.percent>=0&&reading.percent<=100?reading.percent:null;
 }
 export interface ToolUsage { processes:number; cpu:number|null; memory:string }
 export function toolUsage(rows:ProcessRow[],id:string):ToolUsage {
@@ -43,6 +57,6 @@ export function toolUsage(rows:ProcessRow[],id:string):ToolUsage {
 export function processPage(rows:ProcessRow[],query:string,aiOnly:boolean,sort:ProcessSort,page:number):ProcessRow[]{
   const key=query.trim().toLocaleLowerCase("en");
   const matched=rows.filter(p=>(!aiOnly||p.toolId)&&(!key||`${p.name} ${p.pid} ${p.toolId||""}`.toLocaleLowerCase("en").includes(key)));
-  matched.sort((a,b)=>sort==="gpu"?gpuSortValue(b.gpu)-gpuSortValue(a.gpu)||a.pid-b.pid:sort==="cpu"?(b.cpuPercent??-1)-(a.cpuPercent??-1)||a.pid-b.pid:BigInt(a.memoryBytes)>BigInt(b.memoryBytes)?-1:BigInt(a.memoryBytes)<BigInt(b.memoryBytes)?1:a.pid-b.pid);
+  matched.sort((a,b)=>sort==="gpu"?(gpuUsagePercent(b.gpu)??-1)-(gpuUsagePercent(a.gpu)??-1)||a.pid-b.pid:sort==="cpu"?(b.cpuPercent??-1)-(a.cpuPercent??-1)||a.pid-b.pid:BigInt(a.memoryBytes)>BigInt(b.memoryBytes)?-1:BigInt(a.memoryBytes)<BigInt(b.memoryBytes)?1:a.pid-b.pid);
   return matched.slice(page*50,(page+1)*50);
 }
