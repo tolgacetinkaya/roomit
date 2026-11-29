@@ -125,6 +125,57 @@ fn a_directory_named_like_a_project_marker_is_not_evidence() {
 }
 
 #[test]
+fn detects_git_only_projects_and_worktree_markers_within_scan_scope() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    file(root, "plain/.git/HEAD", 24);
+    file(root, "plain/.git/objects/fake/package.json", 1);
+    file(root, "plain/README.md", 2);
+    file(root, "plain/node_modules/fake/.git/HEAD", 10);
+    file(root, "worktree/README.md", 3);
+    fs::write(root.join("worktree/.git"), "gitdir: ../plain/.git/worktrees/worktree\n").unwrap();
+    fs::create_dir_all(root.join("empty-marker/.git")).unwrap();
+    file(root, "excluded/.git/HEAD", 12);
+    let options = ScanOptions { excluded_paths: vec![root.join("excluded/.git")], ..Default::default() };
+    let report = scan_workspace(root, options, &AtomicBool::new(false), |_| {}).unwrap();
+    let projects: Vec<_> = report.projects.iter().map(|p| {
+        assert_eq!(p.ecosystems, ["Git"]);
+        Path::new(&p.path).file_name().unwrap().to_str().unwrap()
+    }).collect();
+    assert_eq!(projects, ["plain", "worktree"]);
+}
+
+#[test]
+fn file_activity_respects_project_boundaries_and_missing_source_evidence() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    for (path, seconds) in [("package.json", 1_700_000_000), ("src/main.js", 1_701_000_000),
+        ("node_modules/lib/index.js", 1_703_000_000), ("dist/output.js", 1_703_000_001),
+        ("nested/package.json", 1_703_000_002), (".git/HEAD", 1_703_000_003)] {
+        file(root, path, 1);
+        let modified = std::time::UNIX_EPOCH + Duration::from_secs(seconds);
+        fs::File::options().write(true).open(root.join(path)).unwrap().set_modified(modified).unwrap();
+    }
+    let scan = |excluded_paths| scan_workspace(root, ScanOptions { excluded_paths, ..Default::default() },
+        &AtomicBool::new(false), |_| {}).unwrap();
+    for exclusions in [vec![], vec![root.join("node_modules"), root.join("dist"), root.join(".git/HEAD")]] {
+        let report = scan(exclusions);
+        let project = &report.projects[0];
+        assert_eq!(project.last_file_change_time, Some(1_701_000_000));
+        assert!(project.file_activity_complete);
+        assert_eq!(project.directory_created_time, fs::metadata(root).unwrap().created().ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()));
+        assert_eq!(report.projects[1].last_file_change_time, Some(1_703_000_002));
+    }
+    let report = scan(vec![root.join("src")]);
+    assert!(!report.projects[0].file_activity_complete);
+    assert!(report.projects[1].file_activity_complete);
+    let old: roomit_core::Project = serde_json::from_value(serde_json::json!({"path":"p","ecosystems":["Rust"]})).unwrap();
+    assert!(!old.file_activity_complete);
+    assert!(old.last_file_change_time.is_none() && old.directory_created_time.is_none());
+}
+
+#[test]
 fn entries_limit_returns_explicit_partial_totals() {
     let fixture = tempdir().unwrap();
     for i in 0..10 { file(fixture.path(), &format!("{i}.txt"), 2); }

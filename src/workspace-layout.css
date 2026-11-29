@@ -63,6 +63,12 @@
 .coverage-tool small {grid-column:2;color:var(--muted)}
 .workspace-project .report-path {margin:0;overflow-wrap:anywhere}
 .workspace-project .reveal-actions {grid-column:1/-1}
+.project-review-controls {display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;margin:12px 0}
+.project-review-controls label {display:inline-flex;align-items:center;gap:8px}
+.project-review-controls input[type=number] {width:6em;min-width:0}
+.project-review-status {display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;margin:0;padding:6px 18px;color:var(--ink)}
+.project-review-status.review-candidate {border-inline-start:3px solid var(--serigrafi-saffron);font-weight:650}
+.project-review-status .hint {font-weight:400}
 @media(max-width:820px){
   .network-list,.workspace-project {grid-template-columns:1fr}
   .network-rates {grid-row:auto;grid-column:1}

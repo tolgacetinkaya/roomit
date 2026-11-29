@@ -67,6 +67,12 @@ pub struct Project {
     pub ecosystems: Vec<String>,
     #[serde(default)]
     pub node_modules: Option<ProjectSize>,
+    #[serde(default)]
+    pub last_file_change_time: Option<u64>,
+    #[serde(default)]
+    pub directory_created_time: Option<u64>,
+    #[serde(default)]
+    pub file_activity_complete: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

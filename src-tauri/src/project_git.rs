@@ -1,4 +1,4 @@
-use std::{io::ErrorKind, path::Path, sync::atomic::{AtomicBool, Ordering}};
+use std::{fs::File, io::{ErrorKind, Read, Seek, SeekFrom}, path::Path, sync::atomic::{AtomicBool, Ordering}};
 use git2::{ErrorCode, Repository, StatusOptions};
 use roomit_core::Exclusions;
 use serde::{Deserialize, Serialize};
@@ -11,8 +11,39 @@ pub(super) enum ProjectGit {
     Repository {
         #[serde(rename = "lastCommitTime")]
         last_commit_time: Option<i64>,
+        #[serde(default, rename = "localCheckoutTime")]
+        local_checkout_time: Option<i64>,
         dirty: Option<bool>,
     },
+}
+
+// libgit2's reflog reader can create an absent log. Read only the last entry
+// of this worktree's HEAD log, without retaining identities or messages.
+fn local_checkout_time(repo: &Repository) -> Option<i64> {
+    let logs = repo.path().join("logs");
+    let path = logs.join("HEAD");
+    for entry in [&logs, &path] {
+        let meta = entry.symlink_metadata().ok()?;
+        #[cfg(windows)]
+        if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 { return None; }
+        if (entry == &logs && !meta.is_dir()) || (entry == &path && !meta.is_file()) { return None; }
+    }
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(8192);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::new();
+    file.take(len - start).read_to_end(&mut tail).ok()?;
+    let complete = tail.strip_suffix(b"\n")?;
+    let line = match complete.iter().rposition(|&b| b == b'\n') {
+        Some(i) => &complete[i + 1..],
+        None if start == 0 => complete,
+        None => return None,
+    };
+    let header = line.split(|&b| b == b'\t').next()?;
+    let (_, stamp) = header.split_at(header.iter().rposition(|&b| b == b'>')? + 1);
+    let (seconds, _) = std::str::from_utf8(stamp).ok()?.strip_prefix(' ')?.split_once(' ')?;
+    seconds.parse::<i64>().ok().filter(|&t| t > 0)
 }
 
 fn tree_entry(commit: &git2::Commit<'_>, relative: &Path) -> Result<Option<git2::Oid>, git2::Error> {
@@ -100,7 +131,7 @@ pub(super) fn inspect(project: &Path, exclusions: &Exclusions, cancel: &AtomicBo
                 dirty
             })
         };
-        return ProjectGit::Repository { last_commit_time, dirty };
+        return ProjectGit::Repository { last_commit_time, local_checkout_time: local_checkout_time(&repo), dirty };
     }
     ProjectGit::NoRepository
 }
@@ -122,7 +153,8 @@ mod tests {
         let repo = Repository::init(root).unwrap();
         fs::write(pkg.join("a"), "one").unwrap();
         let initial = inspect(&pkg, &policy, &cancel);
-        assert!(matches!(initial, ProjectGit::Repository { last_commit_time: None, dirty: Some(true) }), "{initial:?}");
+        assert!(matches!(initial, ProjectGit::Repository { last_commit_time: None, local_checkout_time: None, dirty: Some(true) }), "{initial:?}");
+        assert!(!repo.path().join("logs/HEAD").exists());
         let mut index = repo.index().unwrap();
         index.add_path(Path::new("packages/pkg[1]/a")).unwrap();
         index.write().unwrap();
@@ -139,7 +171,7 @@ mod tests {
         fs::write(root.join("untracked-sibling"), "outside").unwrap();
         let index_path = repo.path().join("index");
         let before = fs::read(&index_path).unwrap();
-        assert!(matches!(inspect(&pkg, &policy, &cancel), ProjectGit::Repository { last_commit_time: Some(1700000000), dirty: Some(false) }));
+        assert!(matches!(inspect(&pkg, &policy, &cancel), ProjectGit::Repository { last_commit_time: Some(1700000000), local_checkout_time: Some(_), dirty: Some(false) }));
         fs::write(pkg.join("a"), "unstaged change").unwrap();
         assert!(matches!(inspect(&pkg, &policy, &cancel), ProjectGit::Repository { dirty: Some(true), .. }));
         assert_eq!(before, fs::read(&index_path).unwrap());
@@ -148,5 +180,24 @@ mod tests {
         assert!(matches!(inspect(&pkg, &policy, &cancel), ProjectGit::Repository { dirty: Some(true), .. }));
         let excluded = Exclusions::new(&[pkg.join("private")], false);
         assert!(matches!(inspect(&pkg, &excluded, &cancel), ProjectGit::Repository { dirty: None, .. }));
+    }
+
+    #[test]
+    fn local_clone_of_old_commit_keeps_local_reflog_date_and_legacy_reports_load() {
+        let source = tempfile::tempdir().unwrap();
+        let repo = Repository::init(source.path()).unwrap();
+        let tree = repo.find_tree(repo.index().unwrap().write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::new("Fixture", "fixture@example.invalid", &git2::Time::new(1_600_000_000, 0)).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "old", &tree, &[]).unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let cloned = Repository::clone(source.path().to_str().unwrap(), destination.path()).unwrap();
+        let expected = cloned.reflog("HEAD").unwrap().get(0).unwrap().committer().when().seconds();
+        assert!(expected > sig.when().seconds());
+        let result = inspect(destination.path(), &Exclusions::new(&[], false), &AtomicBool::new(false));
+        let json = serde_json::to_value(result).unwrap();
+        assert_eq!(json["lastCommitTime"], sig.when().seconds());
+        assert_eq!(json["localCheckoutTime"], expected);
+        let old: ProjectGit = serde_json::from_str(r#"{"state":"repository","lastCommitTime":1600000000,"dirty":false}"#).unwrap();
+        assert!(matches!(old, ProjectGit::Repository { local_checkout_time: None, .. }));
     }
 }

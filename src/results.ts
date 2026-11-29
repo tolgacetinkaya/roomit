@@ -1,6 +1,6 @@
 import { categoryLabels, formatBytes, formatCount, sizeLabel } from "./report";
 import type { Finding, InspectionReport, ProjectGit } from "./report";
-import { filterGroups, pathName, sortGroups } from "./groups";
+import { filterGroups, pathKey, pathName, sortGroups } from "./groups";
 import type { GroupSort } from "./groups";
 import type { GroupedReport, ResultGroup } from "./groups";
 import { icon } from "./icons";
@@ -12,6 +12,8 @@ import {scanNotes} from "./scan-notes";
 import { renderStorageMap, storageSummary } from "./storage-map";
 import {locationLookup} from "./project-context";
 import type {Workspace} from "./project-context";
+import {projectReview, reviewCutoff} from "./project-review";
+import {projectCopy} from "./locales/en-projects";
 import { modelPanel } from "./model-copies";
 import { toolLogo, toolId } from "./tool-logos";
 
@@ -96,7 +98,6 @@ function groupCard(group: ResultGroup, listedBytes?: bigint, projectReport?: Ins
     body.append(paged(group.items, findingRow, 20)); return body;
   }, group.location ? [group.location] : group.items.map((item) => item.path), group.kind === "ai" ? group.title : undefined);
   card.title = group.location || group.title;
-  if (projectReport) card.insertBefore(projectActivity(projectReport.projectGit?.[group.location]), card.querySelector(".reveal-actions"));
   if (group.kind === "ai") {
     card.classList.add("ai-result");
     if (listedBytes && listedBytes > 0n) {
@@ -119,6 +120,68 @@ function section(title: string, count: number, action?: () => void, unit = "grou
   return header;
 }
 const empty = (text: string): HTMLElement => node("div", text, "empty-note");
+
+let reviewMonths = 5;
+let onlyReview = false;
+try {
+  const saved = Number(localStorage.getItem("roomit-project-review-months"));
+  if (Number.isSafeInteger(saved) && saved > 0) reviewMonths = saved;
+} catch { /* Preferences are optional in restricted storage. */ }
+
+function projectResults(report: InspectionReport, groups: ResultGroup[], workspaces: Workspace[], query: string): HTMLElement {
+  const panel = node("section", "", "project-review");
+  const heading = section("Software projects", groups.length);
+  const controls = node("div", "", "project-review-controls");
+  const months = document.createElement("input");
+  months.type = "number"; months.min = "1"; months.step = "1"; months.required = true; months.value = String(reviewMonths);
+  const label = node("label", projectCopy.months); label.append(months);
+  const filter = document.createElement("input");
+  filter.type = "checkbox"; filter.checked = onlyReview;
+  const toggle = node("label"); toggle.append(filter, projectCopy.onlyReview);
+  controls.append(label, toggle);
+  const scanDate = report.scannedAtMs ? new Date(report.scannedAtMs).toLocaleDateString("en", {dateStyle:"medium"}) : "";
+  const list = node("div");
+  panel.append(heading, node("p", [projectCopy.summary, scanDate && projectCopy.atScan(scanDate)].filter(Boolean).join(" "), "hint"), controls, list);
+  const projects = new Map(report.projects.map(project => [pathKey(project.path), project]));
+  const workspaceByPath = new Map(workspaces.map(workspace => [pathKey(workspace.path), workspace]));
+  function draw(): void {
+    const cutoff = reviewCutoff(report.status === "completed" ? report.scannedAtMs : undefined, reviewMonths);
+    const rows = groups.map(group => {
+      const key = pathKey(group.location);
+      const git = report.projectGit?.[group.location];
+      return {group, git, review: projectReview(projects.get(key), git, workspaceByPath.get(key), cutoff)};
+    }).filter(({review}) => !onlyReview || review.state === "review");
+    const count = heading.querySelector(".section-count")!;
+    count.textContent = `${formatCount(rows.length)} ${rows.length === 1 ? "project" : "projects"}`;
+    list.replaceChildren(rows.length ? paged(rows, ({group, git, review}) => {
+      const card = groupCard(group, undefined, report);
+      const reason = review.state === "review" ? projectCopy.age(reviewMonths) : projectCopy.status[review.state];
+      const info = node("p", reason, "project-review-status");
+      if (review.latest) {
+        const date = new Date(review.latest.time * 1000).toLocaleDateString("en", {dateStyle:"medium"});
+        info.append(node("span", `${projectCopy.signal[review.latest.kind]} · ${date}`, "hint"));
+      }
+      if (review.state === "unknown" && (!review.latest || !projects.get(pathKey(group.location))?.fileActivityComplete)) {
+        info.append(node("span", projectCopy.rescan, "hint"));
+      }
+      if (review.state === "review") info.classList.add("review-candidate");
+      const reveal = card.querySelector(".reveal-actions");
+      card.insertBefore(info, reveal);
+      card.insertBefore(projectActivity(git), reveal);
+      return card;
+    }) : empty(onlyReview ? projectCopy.noCandidates : query ? "No projects match your search." : "No software projects were found in this scan."));
+  }
+  months.oninput = () => {
+    if (!months.validity.valid || !Number.isSafeInteger(months.valueAsNumber)) return;
+    reviewMonths = months.valueAsNumber;
+    try { localStorage.setItem("roomit-project-review-months", String(reviewMonths)); } catch { /* Keep the session preference. */ }
+    draw();
+  };
+  months.onblur = () => { months.value = String(reviewMonths); };
+  filter.onchange = () => { onlyReview = filter.checked; draw(); };
+  draw();
+  return panel;
+}
 
 function scanCoverage(report: InspectionReport, query:string): HTMLElement {
   const {stats,roots}=report;
@@ -268,12 +331,11 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
   }
   const projects = sortGroups(filterGroups(grouped.projects, query), sort, view === "projects");
   const protectedGroups = filterGroups(grouped.protected, query);
-  if (view === "overview" || view === "projects") {
-    container.append(section("Software projects", projects.length, view === "overview" && projects.length > 6 ? () => navigate("projects") : undefined));
-    container.append(node("p", view === "projects" ? "Each project shows its own node_modules folder. The date is the latest commit affecting this folder in the checked-out history. Staged, unstaged and untracked changes are checked within the project at scan time." : "Project cards show the total of recognized outputs and dependencies.", "hint"));
-    container.append(projects.length ? paged(view === "overview" ? projects.slice(0, 6) : projects, group => groupCard(group, undefined, view === "projects" ? report : undefined)) : empty(query ? "No projects match your search." : "No software projects were found in this scan."));
-  }
+  if (view === "projects") container.append(projectResults(report, projects, workspaces, query));
   if (view === "overview") {
+    container.append(section("Software projects", projects.length, projects.length > 6 ? () => navigate("projects") : undefined));
+    container.append(node("p", "Project cards show the total of recognized outputs and dependencies.", "hint"));
+    container.append(projects.length ? paged(projects.slice(0, 6), group => groupCard(group)) : empty(query ? "No projects match your search." : "No software projects were found in this scan."));
     const ai = sortGroups(filterGroups(grouped.ai, query), sort);
     container.append(section("AI tools", ai.length), ai.length ? paged(ai, group => groupCard(group, aiBytes)) : empty(query ? "No AI tools match your search." : "No recognized AI data found in this scope. Use New scan to select a custom folder."));
   }

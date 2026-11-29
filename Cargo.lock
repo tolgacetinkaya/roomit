@@ -3155,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "roomit"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -3183,7 +3183,7 @@ dependencies = [
 
 [[package]]
 name = "roomit-core"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "serde",
  "serde_json",

@@ -15,9 +15,12 @@ export interface Finding extends SizedEntry {
   reason: string;
 }
 export interface ProjectSize { logicalBytes: string; sizeComplete: boolean }
-export interface Project { path: string; ecosystems: string[]; nodeModules?: ProjectSize | null }
+export interface Project {
+  path: string; ecosystems: string[]; nodeModules?: ProjectSize | null;
+  lastFileChangeTime?: number | null; directoryCreatedTime?: number | null; fileActivityComplete?: boolean;
+}
 export type ProjectGit = { state: "noRepository" | "unavailable" }
-  | { state: "repository"; lastCommitTime: number | null; dirty: boolean | null };
+  | { state: "repository"; lastCommitTime: number | null; localCheckoutTime?: number | null; dirty: boolean | null };
 export interface ScanStats {
   filesScanned: number;
   directoriesScanned: number;

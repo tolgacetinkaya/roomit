@@ -5,7 +5,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Debug, Clone)]
@@ -191,11 +191,13 @@ struct Frame {
     complete: bool,
     children: Vec<PathBuf>,
     project_index: Option<usize>,
+    last_file_change_time: Option<u64>,
+    file_activity_complete: bool,
     excluded_before: u64,
 }
 impl Frame {
     fn unread(path: PathBuf, depth: usize, context: Context, rule: Option<Rule>, matched_ancestor: bool) -> Self {
-        Self { path, depth, context, rule, matched_ancestor, evidence: Evidence::default(), bytes: 0, complete: false, children: Vec::new(), project_index: None, excluded_before: 0 }
+        Self { path, depth, context, rule, matched_ancestor, evidence: Evidence::default(), bytes: 0, complete: false, children: Vec::new(), project_index: None, last_file_change_time: None, file_activity_complete: false, excluded_before: 0 }
     }
 }
 
@@ -225,6 +227,7 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
             if self.should_stop() {
                 let frame = stack.last_mut().unwrap();
                 frame.complete = false;
+                frame.file_activity_complete = false;
                 frame.children.clear();
             }
             if let Some(child) = stack.last_mut().unwrap().children.pop() {
@@ -247,7 +250,16 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
             } else {
                 let frame = stack.pop().unwrap();
                 self.record_directory(&frame);
+                if let Some(index) = frame.project_index {
+                    let project = &mut self.report.projects[index];
+                    project.last_file_change_time = frame.last_file_change_time;
+                    project.file_activity_complete = frame.file_activity_complete;
+                }
                 if let Some(parent) = stack.last_mut() {
+                    if frame.project_index.is_none() && frame.context.discovers_projects() && !parent.evidence.node_output(&frame.path) {
+                        parent.last_file_change_time = parent.last_file_change_time.max(frame.last_file_change_time);
+                        parent.file_activity_complete &= frame.file_activity_complete;
+                    }
                     if let Some(index) = parent.project_index.filter(|_| frame.path.ends_with("node_modules")) {
                         self.report.projects[index].node_modules = Some(ProjectSize {
                             logical_bytes: frame.bytes,
@@ -295,6 +307,7 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
         let mut frame = Frame::unread(path, depth, context, rule, matched_ancestor);
         frame.excluded_before = self.report.stats.excluded_entries;
         let mut saw_modules = false;
+        let mut skipped_activity_paths = Vec::new();
         if self.should_stop() { return Ok(frame); }
         // Recheck immediately before opening a queued directory. This reduces
         // link-swap exposure but cannot make a live walk race-free.
@@ -308,12 +321,14 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
         let iterator = fs::read_dir(&frame.path)?;
         self.report.stats.directories_scanned += 1;
         frame.complete = true;
+        frame.file_activity_complete = true;
         for entry in iterator {
-            if self.should_stop() { frame.complete = false; break; }
+            if self.should_stop() { frame.complete = false; frame.file_activity_complete = false; break; }
             if self.options.max_entries.is_some_and(|limit| self.report.stats.entries_seen >= limit) {
                 self.halted = true;
                 self.report.status = ScanStatus::Limited;
                 frame.complete = false;
+                frame.file_activity_complete = false;
                 self.warn(format!("{} item limit reached. Results are partial.", self.options.max_entries.unwrap()));
                 break;
             }
@@ -323,6 +338,7 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
                 Err(error) => {
                     self.report.stats.errors += 1;
                     frame.complete = false;
+                    frame.file_activity_complete = false;
                     self.warn(format!("Could not read an item in {}: {error}", display_path(&frame.path)));
                     continue;
                 }
@@ -331,8 +347,10 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
             if context.discovers_projects() && path.ends_with("node_modules") { saw_modules = true; }
             if self.exclusions.contains(&path) {
                 self.report.stats.excluded_entries += 1;
+                if context.discovers_projects() { skipped_activity_paths.push(path); }
                 continue;
             }
+            let mut skipped = true;
             match fs::symlink_metadata(&path) {
                 Ok(metadata) if self.options.exclude_system_attributes && system_attribute(&metadata) => {
                     self.report.stats.excluded_entries += 1;
@@ -350,13 +368,33 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
                     frame.complete = false;
                     self.warn(format!("Volume boundary / separate scan root skipped: {}", display_path(&path)));
                 }
-                Ok(metadata) if metadata.is_dir() => frame.children.push(path.clone()),
+                Ok(metadata) if metadata.is_dir() => {
+                    skipped = false;
+                    if context.discovers_projects() && path.ends_with(".git") {
+                        let head = path.join("HEAD");
+                        frame.evidence.git_marker = !self.exclusions.contains(&head) &&
+                            fs::symlink_metadata(head).is_ok_and(|m| m.is_file() && !is_link(&m) &&
+                                !(self.options.exclude_system_attributes && system_attribute(&m)));
+                    }
+                    frame.children.push(path.clone());
+                }
                 Ok(metadata) if metadata.is_file() => {
+                    skipped = false;
                     let bytes = metadata.len();
                     self.report.stats.files_scanned += 1;
                     self.report.stats.total_logical_bytes = self.add_bytes(self.report.stats.total_logical_bytes, bytes);
                     frame.bytes = self.add_bytes(frame.bytes, bytes);
-                    if context.discovers_projects() { frame.evidence.observe_file(&path); }
+                    if context.discovers_projects() {
+                        frame.evidence.observe_file(&path);
+                        if path.ends_with(".git") {
+                            // Worktree gitdir references are validated during the desktop Git inspection.
+                            frame.evidence.git_marker = bytes > 8;
+                        } else {
+                            let modified = unix_seconds(metadata.modified());
+                            frame.file_activity_complete &= modified.is_some();
+                            frame.last_file_change_time = frame.last_file_change_time.max(modified);
+                        }
+                    }
                     if let Some(rule) = rules::file_rule(&path, context) {
                         self.record_finding(&path, EntryKind::File, bytes, true, rule, matched_ancestor || frame.rule.is_some());
                     }
@@ -374,8 +412,12 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
                 }
             }
             self.progress(&path, false, false);
+            if skipped && context.discovers_projects() { skipped_activity_paths.push(path); }
         }
         if context.discovers_projects() {
+            // A directory marker can be enumerated after an excluded output folder.
+            frame.file_activity_complete &= !skipped_activity_paths.iter().any(|path|
+                rules::directory_rule(path, context, &frame.evidence).0.discovers_projects() && !frame.evidence.node_output(path));
             let ecosystems = frame.evidence.ecosystems();
             if !ecosystems.is_empty() {
                 self.report.stats.projects_found += 1;
@@ -384,7 +426,8 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
                     // A seen folder starts unmeasured until its frame finishes. This
                     // also covers excluded folders, links and cancellation before descent.
                     let node_modules = Some(ProjectSize { logical_bytes: 0, size_complete: !saw_modules && frame.complete });
-                    self.report.projects.push(Project { path: display_path(&frame.path), ecosystems: ecosystems.into_iter().map(String::from).collect(), node_modules });
+                    self.report.projects.push(Project { path: display_path(&frame.path), ecosystems: ecosystems.into_iter().map(String::from).collect(),
+                        node_modules, last_file_change_time: None, directory_created_time: unix_seconds(metadata.created()), file_activity_complete: false });
                 } else { self.report.results_truncated = true; }
             }
         }
@@ -460,6 +503,10 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     }
     #[cfg(not(windows))]
     { metadata.file_type().is_symlink() }
+}
+
+fn unix_seconds(time: io::Result<SystemTime>) -> Option<u64> {
+    time.ok()?.duration_since(UNIX_EPOCH).ok().map(|elapsed| elapsed.as_secs())
 }
 
 fn system_attribute(metadata: &fs::Metadata) -> bool {
