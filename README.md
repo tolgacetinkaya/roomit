@@ -1,156 +1,89 @@
-<p align="center">
-  <img src="src-tauri/icons/128x128.png" width="80" alt="Roomit logo" />
-</p>
+# Roomit
 
-<h1 align="center">Roomit</h1>
-<p align="center"><strong>See what your AI tools leave behind.</strong></p>
-<p align="center">Discover AI apps. Monitor local resources. Understand their disk usage.</p>
+[![Roomit sample scan. Each tile is one gigabyte: Ollama 36, Codex 4, Claude Code 2.](docs/media/roomit-cover.webp)](#try-a-scan)
 
-<p align="center">
-  <a href="https://github.com/tolgacetinkaya/roomit/releases/latest"><img src="https://img.shields.io/github/v/release/tolgacetinkaya/roomit?label=download&amp;color=4778ff" alt="Latest release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></a>
-  <a href="https://github.com/tolgacetinkaya/roomit/releases/latest"><img src="https://img.shields.io/badge/Windows-x64-4778ff" alt="Windows x64 downloads" /></a>
-</p>
+See where your AI tools store models, chats and caches on your computer. Roomit is an open-source disk usage analyzer for Windows and Apple Silicon Mac. Inspect a tool’s local folders, open a result in Explorer or Finder, or check how much RAM a running app holds.
 
-<p align="center">
-  <a href="#download">Download for Windows or Mac</a> ·
-  <a href="#get-started">Get started</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a> ·
-  <a href="https://github.com/tolgacetinkaya/roomit/issues/new/choose">Report an issue</a>
-</p>
+**Get Roomit 0.4.9** · [Windows portable EXE][portable] · [Windows installer][installer] · [Apple Silicon DMG][dmg]
 
-Roomit is an open-source desktop app for people using AI coding assistants and
-local model tools. Find supported desktop and CLI apps such as **Claude Code,
-Codex, Ollama and LM Studio**, see their local resource usage, and inspect the
-data they accumulate — from one workspace.
+[Try a scan](#try-a-scan) · [AI workspace](#ai-workspace) · [File inspection](#file-inspection) · [Installation and updates](#installation-and-updates) · [Build from source](#build-from-source)
 
-Built with **Rust + Tauri + TypeScript**. Scans stay on your device and leave
-scanned files unchanged. No account or AI API key is required.
+## Try a scan
 
-## What you can do
+In the example above, **Ollama accounts for 36 GB**. Codex and Claude Code account for the remaining 6 GB. You can follow the same trail on your machine, starting with a single tool.
 
-| Question | In Roomit |
+1. Open **My tools**, find an app or CLI you use, and choose **Scan app data**. Roomit checks the tool’s known local folders.
+2. Choose **View scanned data**. Select the tool in **AI storage map** to see the measured folders and their sizes.
+3. Choose **Show in folder** to inspect a location. Your files stay in place.
+
+For a model library on another drive, choose **New scan → One folder** and select that library. To compare all supported tools’ known locations, choose **Scan AI data**.
+
+## AI workspace
+
+The four views answer different questions about the same machine. Click any screenshot in the tour to open its full 1400 × 960 window. All examples use fictional data in Roomit 0.4.9’s light theme.
+
+| AI control center | My tools |
 | --- | --- |
-| Which AI tools are on this machine? | **My tools** lists supported apps and CLI tools, their discovery evidence and known locations. Running tools appear first. |
-| What is using CPU, RAM or GPU? | **Live resources** shows device charts and expandable app/process groups. Windows GPU values report missing or partial coverage explicitly. |
-| How much data does one tool keep? | Choose **Scan app data** on its card, or select one application in AI scan settings. |
-| Where is that space going? | Explore the **AI storage map**, inspect paths and use **Show in folder** to open Explorer or Finder. |
-| Can I keep the results? | The latest scan and exclusions persist. Changes detected while Roomit is open show a stale warning; you decide when to rescan. |
-| What about other large files? | Scan a folder, one disk or local disks, then filter **Large items** by minimum GB without rescanning. |
+| [![AI control center with a summary of measured AI storage and running tools.](docs/media/sample-control.webp)](docs/media/sample-control.webp) | [![My tools with running Codex and Ollama cards and a detected Claude Code installation.](docs/media/sample-tools.webp)](docs/media/sample-tools.webp) |
+| **Where should I start?** See how much AI data the latest scan measured, which tool occupies the most space and which tools are running. | **Which tools are on this machine?** See desktop and CLI tools together. Scan one tool from its card. Codex and Claude Code can break their measured storage into chats, logs, cache and other files. |
 
-## Download
-
-### Windows x64 · stable release
-
-Get the installer or portable EXE from the **[latest Windows release](https://github.com/tolgacetinkaya/roomit/releases/latest)**.
-
-| File | Use it for |
+| Live resources | AI storage map |
 | --- | --- |
-| `Roomit-VERSION-windows-x64-setup.exe` | A per-user Windows installation. |
-| `Roomit-VERSION.exe` | Running directly without installation. Requires WebView2. |
-| `SHA256SUMS.txt` | Checking download hashes. |
+| [![Live CPU and RAM charts, local AI GPU activity and expandable groups of running apps.](docs/media/sample-resources.webp)](docs/media/sample-resources.webp) | [![Ollama selected in the storage map, with a 36 GB models folder and a Show in folder button.](docs/media/sample-storage.webp)](docs/media/sample-storage.webp) |
+| **What is busy right now?** CPU and RAM update about every two seconds. Expand an app to see its processes. Windows also reports supported local AI GPU activity. Network throughput is shown per adapter. | **Which folder explains that number?** Select a tool in the map or legend. The folders below it account for the measured size. If two model files look alike, **Possible model copies** can compare their contents locally with SHA-256. |
 
-Roomit checks published releases for updates. On 0.4.2 and later, **Roomit → Check
-for updates → Review update…** offers **Install and restart** or **Download latest
-portable EXE**. Installing from a portable copy installs Roomit; it does not replace
-the original portable file. [Update behavior and signatures →](docs/RELEASING.md)
+Roomit recognizes known locations for tools including ChatGPT, OpenCode, Cursor, Windsurf, LM Studio, Gemini CLI, Qwen and Kimi. A tool can be running before its disk usage has been measured. [How discovery works](docs/AI_WORKSPACE.md)
 
-Windows update packages carry Roomit's updater signature. The Windows executables currently ship without an Authenticode publisher certificate.
+## File inspection
 
-### Apple Silicon Mac · test release
+Overview and Scan details describe the latest scan. For per-project dependency sizes, choose **New scan → One folder** and select the directory where you keep your repositories.
 
-**[Download the v0.4.4 test DMG](https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.4-macos-test.1/Roomit-0.4.4-macos-arm64.dmg)** for M1 and newer Macs, including M4, running macOS 13 or later. Open the DMG, drag **Roomit** to **Applications**, eject the disk image and launch Roomit from Applications.
-
-The test build uses an ad-hoc signature and has no Apple notarization. If macOS blocks the first launch, follow the [Mac testing guide](docs/MACOS-TESTING.md). Roomit checks for signed Mac updates at startup and every six hours while open and visible. Choose **Review update… → Install and restart** to apply an update.
-
-CPU and RAM monitoring are available on Mac. Per-process GPU readings are currently available on Windows only. Automated Apple Silicon tests and a launch check passed. Interactive M4 testing and a version-to-version update installation are still pending. [Mac test release notes](https://github.com/tolgacetinkaya/roomit/releases/tag/v0.4.4-macos-test.1)
-
-## Get started
-
-1. Open **My tools** to see detected AI applications and terminal tools.
-2. Choose **Scan app data** on a tool such as Codex. To scan all supported tools,
-   use **Scan AI data**. Known per-user locations are scanned; other disks are
-   not searched for custom model folders.
-3. Read the total on the tool card, then choose **View scanned data** to explore
-   the map and locations. Progress and cancellation remain available.
-4. Reopen Roomit to view the saved result. Use **Rescan** when you want a fresh
-   measurement; each completed or cancelled scan replaces the latest snapshot.
-
-For data on another drive, use a folder scan. Configure **Exclusions** before
-scanning folders you want to leave out. See [per-app scans](docs/APP_DATA_SCANS.md).
-
-## Supported AI tools
-
-The bundled catalog currently contains 19 tool families:
-
-| | Tools |
+| Overview | Projects |
 | --- | --- |
-| Coding assistants and editors | Codex, Claude Code, OpenCode, Cursor, Windsurf, Gemini CLI, Aider, GitHub Copilot, Antigravity, Trae |
-| Local models and AI workspaces | Ollama, LM Studio, Jan, AnythingLLM |
-| Other desktop / CLI tools | Claude, ChatGPT, ZCode, Qwen, Kimi |
+| [![Overview of the latest scan, including measured space and a breakdown of its findings.](docs/media/sample-overview.webp)](docs/media/sample-overview.webp) | [![Projects showing 3.8 GB of installed dependencies in Field-guide and 1.4 GB in Paper-lantern.](docs/media/sample-projects.webp)](docs/media/sample-projects.webp) |
+| **What did the scan find?** Review the measured total and its breakdown. A later scan with matching scope and exclusions can show where storage grew. | **Which repo is holding on to dependencies?** Each project gets one `node_modules` total, largest first. See the last commit, local activity and uncommitted changes before deciding what to review. |
 
-Support means known discovery rules, not a guarantee that every installation or
-version will be found. Custom aliases, WSL/container installations, browser AI
-sites and arbitrary model locations are outside automatic discovery. A leftover
-data folder is labeled separately from installation evidence.
+| Large items | Scan details |
+| --- | --- |
+| [![Large items with folders that meet the selected size filter.](docs/media/sample-large-items.webp)](docs/media/sample-large-items.webp) | [![Scan details showing the measurement scope and coverage of the saved scan.](docs/media/sample-scan-details.webp)](docs/media/sample-scan-details.webp) |
+| **What exceeds my size limit?** Enter a minimum in GB to filter the saved scan. Switch between folders and files, then open a result in your file manager. Folder totals include their contents. | **How complete is this result?** Here, Roomit inspected 840 files and 36 folders across three locations. Check the measurement notes when a scan skips entries or stops early. |
 
-Missing a tool? [Request detection support](https://github.com/tolgacetinkaya/roomit/issues/new?template=03_tool_support.md)
-with its official link, platform and a redacted example path.
+**An old commit can belong to a new checkout.** In the Projects example, Field-guide has 3.8 GB of dependencies and meets a five-month inactivity threshold. Paper-lantern has a recent local checkout despite an older commit. Set **Inactivity threshold (months)** and select **Only show review candidates** to make that distinction in your own scan.
 
-## Local data, honest measurements
+### Choose what to scan
 
-- **Metadata-only scans:** file paths, types and sizes are indexed locally. Source
-  code, secrets and AI conversation contents are not read to classify files.
-- **No deletion actions:** models, histories and settings are not treated as
-  disposable simply because they are large or old. Detailed temporary/cache
-  classification is a [proposed next step](docs/ROADMAP.md).
-- **No telemetry or cloud inference:** update checks and downloads contact GitHub;
-  opening external links uses your browser. Scan results are not uploaded.
-- **Explicit coverage:** sizes are logical bytes, not reclaimable space. Exclusions,
-  inaccessible items and cancellation can produce partial totals. RAM uses GiB/MiB;
-  storage uses decimal GB.
-- **Local resource usage:** CPU/RAM and supported Windows GPU measurements concern
-  processes on this device. Cloud model GPU, VRAM, per-app network traffic and
-  long-term activity history are not measured. Monitoring pauses when its workspace
-  is hidden or paused; there is no background service.
+| New scan | Archive candidates |
+| --- | --- |
+| [![New scan with choices for known AI locations, one folder, one disk or the whole computer.](docs/media/sample-new-scan.webp)](docs/media/sample-new-scan.webp) | [![Archive candidates in Large items, showing why personal files or collections meet a size threshold.](docs/media/sample-archive.webp)](docs/media/sample-archive.webp) |
+| Choose a tool, a folder, one disk or the whole computer. Save excluded folders here and cancel a scan in progress. Reopening Roomit restores the latest saved result. | Choose personal folders under **Large items → Archive candidates**. Here, 120 photos add up to 3.6 GB and exceed a 1 GB cutoff as a collection. Each result explains why it qualifies and offers **Show in folder**. |
 
-See [measurement details](docs/LIVE_RESOURCES.md) and [scan semantics](docs/SCANNING.md).
+## Installation and updates
 
-## Build and contribute
+| Platform | Download and first launch |
+| --- | --- |
+| Windows x64 | Run the [portable EXE][portable] directly, or use the [installer][installer] for a per-user installation. Both use WebView2. The executables ship without an Authenticode publisher certificate. |
+| Apple Silicon · macOS 13+ | Open the [DMG][dmg], drag **Roomit** into **Applications**, eject the image and launch it from Applications. The Mac test build is ad-hoc signed and has no Apple notarization. CPU and RAM monitoring are available. [Mac first-launch guide](docs/MACOS-TESTING.md) |
 
-Install Node.js, Rust and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/), then:
+**Already installed?** Roomit checks GitHub automatically. Choose **Roomit → Check for updates** for a manual check. Installing a signed update requires confirmation. Windows portable users can download the next portable EXE or approve running the installer. [Latest release and checksums][latest]
+
+## Privacy and measurement
+
+Roomit needs no account or AI API key. The scan index stays on your device. Reported storage is the logical size of the measured files. A model you still use counts toward the total, and parent folders include their children. You decide what to keep. [Scan behavior](docs/SCANNING.md) · [Per-tool scans](docs/APP_DATA_SCANS.md) · [Resource measurements](docs/LIVE_RESOURCES.md)
+
+## Build from source
+
+Install Node.js 22.18+, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). To run the version in the screenshots, use the release tag.
 
 ```sh
-git clone https://github.com/tolgacetinkaya/roomit.git
+git clone --branch v0.4.9 https://github.com/tolgacetinkaya/roomit.git
 cd roomit
 npm ci
 npm run tauri -- dev
 ```
 
-Use Node 22.18+ for the native TypeScript tests and a Rust toolchain compatible
-with the workspace's minimum version. Windows also needs C++ build tools, the
-Windows SDK and WebView2. `npm run dev` is a frontend preview; native scanning is
-only available in the desktop app.
+Missing an AI tool? Include its name, operating system and a redacted example path in a [tool support request](https://github.com/tolgacetinkaya/roomit/issues/new?template=03_tool_support.md). [Contribution guide](CONTRIBUTING.md) · [MIT license](LICENSE) · [Tool artwork notices](src/assets/tools/LICENSE)
 
-Useful contributions include detection rules with fixtures, false-positive
-reports, accessibility improvements and Mac validation. Changes go through a
-**feature branch → tests → pull request → review → merge** workflow.
-
-[Contribution guide](CONTRIBUTING.md) · [Proposed roadmap](docs/ROADMAP.md) ·
-[Issue templates](https://github.com/tolgacetinkaya/roomit/issues/new/choose)
-
-## Documentation
-
-- [AI workspace and discovery](docs/AI_WORKSPACE.md)
-- [Per-application data scans](docs/APP_DATA_SCANS.md)
-- [Live resources and measurement limits](docs/LIVE_RESOURCES.md)
-- [Scan sizes, exclusions and saved results](docs/SCANNING.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Validation](docs/VALIDATION.md) and [manual checks](docs/MANUAL_TEST.md)
-- [Release process and updates](docs/RELEASING.md)
-
-## License
-
-[MIT](LICENSE). Tool names and logos identify their respective products; Roomit
-is not affiliated with those vendors. See the [tool artwork notices](src/assets/tools/LICENSE).
+[portable]: https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.9/Roomit-0.4.9.exe
+[installer]: https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.9/Roomit-0.4.9-windows-x64-setup.exe
+[dmg]: https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.9/Roomit-0.4.9-macos-arm64.dmg
+[latest]: https://github.com/tolgacetinkaya/roomit/releases/latest
