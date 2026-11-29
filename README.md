@@ -8,7 +8,7 @@ Find out how much disk space your AI tools use and which folders account for it.
 
 [![Roomit's AI storage map with a selected tool and its measured folders.](docs/media/sample-storage.webp)](docs/media/sample-storage.webp)
 
-**Ollama accounts for 36 GB of the 42 GB scanned.** Selecting Ollama shows its models folder below the map. **Show in folder** opens that location. All screenshots use fictional data in Roomit 0.4.9.
+**Ollama accounts for 36 GB of the 42 GB scanned.** Selecting Ollama shows its models folder below the map. **Show in folder** opens that location. All four screenshots show Roomit 0.4.9 in the light theme with fictional data.
 
 ## Scan one AI tool first
 
