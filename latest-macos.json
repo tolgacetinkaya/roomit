@@ -1,11 +1,11 @@
 {
-  "version": "0.4.8",
+  "version": "0.4.9",
   "notes": "Apple Silicon Mac test build. Install in Applications. Updates require confirmation. GPU measurement is unavailable on macOS. This test app is ad-hoc signed and not Apple notarized.",
-  "pub_date": "2026-11-28T17:16:26.496Z",
+  "pub_date": "2026-11-29T15:30:00.981Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2VoNys4V0gvdlczZ3FYc1JpeEZEWE1mOFJUN0JJazZJQVJ6VTJwU3diK0FBMGV4NzBRNkY4dzdFM2xUbnBKRE8rc3A5aW9SMVZsNGhvcGNyVlgrQit1WUpYa3dxemdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODg2MTg2CWZpbGU6Um9vbWl0LTAuNC44LW1hY29zLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjQuOApWOE5RV05LVzBQOE1RSDdvUHEvWkljcnljR2JROHRlUWk3NWl5NVlkdUxObVRma1duVnlDKzhrc2tXUk5lekdSQjROQVAvVWdoTVlsQjZiV3pxaVpDUT09Cg==",
-      "url": "https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.8-macos-test.1/Roomit-0.4.8-macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2VoNys4V0gvdmJXay8rdWs3WmZxd3E2Vmdqc2hGcnlJUmExeTFCZ1p0QjFEZGNrWlJ5QWQrb1hrVFVteFhmOUc2Y1pKOUlrUjBxZUtQejJnS3RNb0daNGluYnFOT3dnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTY2MjAwCWZpbGU6Um9vbWl0LTAuNC45LW1hY29zLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjQuOQpOeTBSQ3ZMR25WTzdrTDNkSUdmVWJMWDNoMjYrcnZmbHNVNys4dFJIK3NXMVZWWW1nL1Arc21sYXp0WmJPTkZULzZ5elVlaWNnNmlhWDM4dS85WDFBQT09Cg==",
+      "url": "https://github.com/tolgacetinkaya/roomit/releases/download/v0.4.9-macos-test.1/Roomit-0.4.9-macos-arm64.app.tar.gz"
     }
   }
 }
