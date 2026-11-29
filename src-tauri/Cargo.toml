@@ -1,6 +1,6 @@
 [package]
 name = "roomit"
-version = "0.4.9"
+version = "0.4.10"
 description = "Roomit desktop workspace inspector"
 license.workspace = true
 edition = "2024"
@@ -32,6 +32,12 @@ tauri-plugin-opener = { version = "2", default-features = false }
 rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
 tempfile = "3"
 serde_json = "1"
+serde_yaml_ng = "0.10"
+json5 = "0.4"
+semver = "1"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+futures-util = "0.3"
 tauri-plugin-updater = "2"
 
 [dev-dependencies]

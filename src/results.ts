@@ -14,6 +14,7 @@ import {locationLookup} from "./project-context";
 import type {Workspace} from "./project-context";
 import {projectReview, reviewCutoff} from "./project-review";
 import {projectCopy} from "./locales/en-projects";
+import {dependencyButton} from "./dependency-review";
 import { modelPanel } from "./model-copies";
 import { toolLogo, toolId } from "./tool-logos";
 
@@ -84,17 +85,17 @@ function projectActivity(git?: ProjectGit): HTMLElement {
   }
   return info;
 }
-function groupCard(group: ResultGroup, listedBytes?: bigint, projectReport?: InspectionReport): HTMLElement {
+function groupCard(group: ResultGroup, listedBytes?: bigint, projectReview?: {status: string; details: HTMLElement}): HTMLElement {
   const location = group.location ? group.location.replace(/\\/g, "/").split("/").slice(-2).join("/") + " · " : "";
   const context = group.kind === "ai" ? storageCopy.locations(group.items.length) : `${location}${group.tools.join(" · ")} · ${formatCount(group.items.length)} locations`;
   const modules = group.nodeModules;
-  const size = projectReport
+  const size = projectReview
     ? `node_modules · ${modules ? sizeLabel(modules.logicalBytes, modules.sizeComplete) : "Rescan to measure"}`
     : sizeLabel(group.logicalBytes, group.sizeComplete);
-  const card = expandable(group.title, context, size, () => {
+  const card = expandable(group.title, projectReview?.status ?? context, size, () => {
     const body = node("div", "", "group-content");
     if (group.location) body.append(node("p", group.location, "report-path"));
-    if (projectReport) body.append(node("p", `Recognized outputs and dependencies · ${sizeLabel(group.logicalBytes, group.sizeComplete)}`, "hint"));
+    if (projectReview) body.append(projectReview.details, node("p", [group.tools.join(", "), `Recognized outputs and dependencies · ${sizeLabel(group.logicalBytes, group.sizeComplete)}`].filter(Boolean).join(" · "), "hint"));
     body.append(paged(group.items, findingRow, 20)); return body;
   }, group.location ? [group.location] : group.items.map((item) => item.path), group.kind === "ai" ? group.title : undefined);
   card.title = group.location || group.title;
@@ -130,7 +131,7 @@ try {
 
 function projectResults(report: InspectionReport, groups: ResultGroup[], workspaces: Workspace[], query: string): HTMLElement {
   const panel = node("section", "", "project-review");
-  const heading = section("Software projects", groups.length);
+  const heading = section(projectCopy.scanned, groups.length);
   const controls = node("div", "", "project-review-controls");
   const months = document.createElement("input");
   months.type = "number"; months.min = "1"; months.step = "1"; months.required = true; months.value = String(reviewMonths);
@@ -141,7 +142,11 @@ function projectResults(report: InspectionReport, groups: ResultGroup[], workspa
   controls.append(label, toggle);
   const scanDate = report.scannedAtMs ? new Date(report.scannedAtMs).toLocaleDateString("en", {dateStyle:"medium"}) : "";
   const list = node("div");
-  panel.append(heading, node("p", [projectCopy.summary, scanDate && projectCopy.atScan(scanDate)].filter(Boolean).join(" "), "hint"), controls, list);
+  const help = document.createElement("details"); help.className = "project-help";
+  help.append(node("summary", projectCopy.activityHelp), node("p", projectCopy.summary));
+  panel.append(heading);
+  if (scanDate) panel.append(node("p", projectCopy.atScan(scanDate), "hint"));
+  panel.append(controls, list, help);
   const projects = new Map(report.projects.map(project => [pathKey(project.path), project]));
   const workspaceByPath = new Map(workspaces.map(workspace => [pathKey(workspace.path), workspace]));
   function draw(): void {
@@ -154,20 +159,22 @@ function projectResults(report: InspectionReport, groups: ResultGroup[], workspa
     const count = heading.querySelector(".section-count")!;
     count.textContent = `${formatCount(rows.length)} ${rows.length === 1 ? "project" : "projects"}`;
     list.replaceChildren(rows.length ? paged(rows, ({group, git, review}) => {
-      const card = groupCard(group, undefined, report);
       const reason = review.state === "review" ? projectCopy.age(reviewMonths) : projectCopy.status[review.state];
-      const info = node("p", reason, "project-review-status");
+      const info = node("div", "", "project-history");
       if (review.latest) {
         const date = new Date(review.latest.time * 1000).toLocaleDateString("en", {dateStyle:"medium"});
-        info.append(node("span", `${projectCopy.signal[review.latest.kind]} · ${date}`, "hint"));
+        info.append(node("p", `${projectCopy.signal[review.latest.kind]} · ${date}`, "hint"));
       }
       if (review.state === "unknown" && (!review.latest || !projects.get(pathKey(group.location))?.fileActivityComplete)) {
-        info.append(node("span", projectCopy.rescan, "hint"));
+        info.append(node("p", projectCopy.rescan, "hint"));
       }
-      if (review.state === "review") info.classList.add("review-candidate");
+      info.append(projectActivity(git));
+      const card = groupCard(group, undefined, {status:reason, details:info});
+      if (review.state === "review") card.classList.add("review-candidate");
       const reveal = card.querySelector(".reveal-actions");
-      card.insertBefore(info, reveal);
-      card.insertBefore(projectActivity(git), reveal);
+      if (projects.get(pathKey(group.location))?.ecosystems.includes("Node.js")) {
+        reveal?.append(dependencyButton(group.location));
+      }
       return card;
     }) : empty(onlyReview ? projectCopy.noCandidates : query ? "No projects match your search." : "No software projects were found in this scan."));
   }

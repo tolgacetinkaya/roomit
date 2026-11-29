@@ -37,6 +37,8 @@ import "./serigrafi.css";
 import {pathName,pathKey} from "./groups";
 import {revealActions} from "./reveal";
 import type {ProjectDiscovery} from "./project-context";
+import {dependencyButton, dependencyPanel} from "./dependency-review";
+import {projectCopy} from "./locales/en-projects";
 
 function element<T extends HTMLElement>(selector: string): T {
   const result = document.querySelector<T>(selector);
@@ -340,7 +342,7 @@ function renderCurrent(tool?: string): void {
   if(showArchive)archive!.open();
   for (const tab of viewButtons) tab.setAttribute("aria-pressed", String(tab.dataset.view === currentView));
   search.disabled = !lastReport && currentView!=="projects";
-  search.placeholder=currentView==="details"?"Filter locations or protected groups…":"Search tools or folders…";
+  search.placeholder=currentView==="projects"?projectCopy.search:currentView==="details"?"Filter locations or protected groups…":"Search tools or folders…";
   element("#reveal-hint").hidden = showArchive || !lastReport || currentView==="ai";
   element("#reveal-hint").textContent = `Focus an item and press ${revealShortcut} to reveal its location.`;
   const page = workspacePages[currentView];
@@ -363,10 +365,10 @@ function renderCurrent(tool?: string): void {
     results.replaceChildren(renderResults(lastReport, grouped, currentView, search.value, navigate, minimumBytes, groupSort, discovery.projects, tool));
     caption.textContent = currentView === "largest" ? "Filter files and folders by size. No rescan needed."
       : currentView==="details"?"Measured items and locations in the latest scan."
-      : currentView === "ai" ? ""
+      : currentView === "ai" || currentView === "projects" ? ""
       : `Listed: ${formatCount(grouped.projects.length)} project groups · ${formatCount(grouped.ai.length)} AI tools`;
   } else if(currentView==="projects"){
-    results.replaceChildren();caption.textContent="Project folders used by AI tools and editors on this device.";
+    results.replaceChildren();caption.textContent="";
   } else if(currentView==="ai") {
     results.replaceChildren(renderStorageMap(null));
     caption.textContent="Scan AI data to measure tools and folders.";
@@ -406,25 +408,31 @@ function renderCurrent(tool?: string): void {
   if(currentView==="projects"){
     const panel=document.createElement("section");panel.className="panel workspace-projects";
     const header=document.createElement("div");header.className="panel-heading";
-    const title=document.createElement("h3");title.textContent="Workspace activity";
-    const reload=document.createElement("button");reload.type="button";reload.className="secondary";reload.textContent=discovering?"Checking…":"Refresh activity";reload.disabled=discovering||!isTauri();
+    const title=document.createElement("h3");title.textContent=projectCopy.workspaces;
+    const reload=document.createElement("button");reload.type="button";reload.className="secondary";reload.textContent=discovering?projectCopy.checking:projectCopy.refresh;reload.disabled=discovering||!isTauri();
     reload.onclick=()=>{void refreshProjects();renderCurrent();};header.append(title,reload);panel.append(header);
     const query=search.value.trim().toLowerCase();
     const visible=discovery.projects.filter(p=>[p.path,...p.running,...p.recent].some(s=>s.toLowerCase().includes(query)));
     for(const p of visible){
-      const row=document.createElement("article");row.className="workspace-project";row.dataset.revealOwner="";row.tabIndex=0;
+      const row=document.createElement("article");row.className="workspace-project";row.dataset.revealOwner="";
+      const details=document.createElement("details");
+      const summary=document.createElement("summary");
       const title=document.createElement("strong");title.textContent=pathName(p.path);
-      const info=document.createElement("span");info.className="project-activity";
-      info.textContent=p.running.length?"Open in "+p.running.join(", "):"Recent · "+p.recent.join(", ");
+      const info=document.createElement("span");info.className="workspace-state";
+      info.textContent=p.running.length?projectCopy.openIn(p.running):projectCopy.recentIn(p.recent);
       const path=document.createElement("small");path.textContent=p.path;path.className="report-path";
-      row.append(title,info,path);
-      if(p.lastUsed){const last=document.createElement("small");last.textContent="Last session · "+new Date(p.lastUsed*1000).toLocaleString();row.append(last);}
-      row.append(revealActions([p.path]));panel.append(row);
+      summary.append(title,info);details.append(summary,path);
+      if(p.lastUsed){const last=document.createElement("small");last.textContent=projectCopy.lastSession(new Date(p.lastUsed*1000).toLocaleString());details.append(last);}
+      const actions = revealActions([p.path]);
+      actions.append(dependencyButton(p.path));
+      row.append(details,actions);panel.append(row);
     }
-    const hint=document.createElement("p");hint.className="hint";
-    hint.textContent=[projectError,...discovery.warnings,discovering?"Checking local workspaces…":!visible.length?"No matching open or recent workspaces.":"",
-      "Open projects use process working folders. Recent activity covers the last seven days of Codex and OpenCode sessions."].filter(Boolean).join(" ");
-    panel.append(hint);results.prepend(panel);
+    const message=[projectError,...discovery.warnings,!discovering&&!visible.length?projectCopy.noWorkspaces:""].filter(Boolean).join(" ");
+    if(message){const hint=document.createElement("p");hint.className="hint";hint.textContent=message;panel.append(hint);}
+    const help=document.createElement("details");help.className="project-help";
+    const helpTitle=document.createElement("summary");helpTitle.textContent=projectCopy.workspaceHelp;
+    const evidence=document.createElement("p");evidence.textContent=projectCopy.workspaceEvidence;
+    help.append(helpTitle,evidence);panel.append(help);results.prepend(dependencyPanel, panel);
   }
 }
 setInterval(() => {

@@ -21,14 +21,14 @@ pub(crate) struct Discovery {
     warnings: Vec<String>,
 }
 
-fn local_path(path: &Path, policy: &Exclusions) -> Option<PathBuf> {
+pub(crate) fn local_path(path: &Path, policy: &Exclusions) -> Option<PathBuf> {
     let value = path.to_str()?;
     #[cfg(windows)]
     let value = value.strip_prefix(r"\\?\").unwrap_or(value);
     let path = Path::new(value);
     if !path.is_absolute() || value.starts_with(r"\\") || value.starts_with("//") || policy.contains(path) { return None; }
     let resolved = dunce::canonicalize(path).ok()?;
-    if !policy.contains(&resolved) && resolved.parent().is_some() { Some(resolved) } else { None }
+    if !policy.contains(&resolved) && !resolved.to_string_lossy().starts_with(r"\\") && resolved.parent().is_some() { Some(resolved) } else { None }
 }
 
 fn project_folder(path: &Path, policy: &Exclusions, from_session: bool) -> Option<PathBuf> {
@@ -54,6 +54,44 @@ fn recent_projects(database: &Path, sql: &str, since: i64) -> rusqlite::Result<V
 const CODEX: &str = "SELECT cwd, updated_at, rollout_path FROM threads WHERE archived=0 AND updated_at>=?1";
 const OPENCODE: &str = "SELECT directory, max(time_updated)/1000 AS last_used, NULL FROM session WHERE time_updated>=?1*1000 GROUP BY directory ORDER BY last_used DESC";
 
+#[derive(serde::Deserialize)]
+struct ClaudeIndex {
+    entries: Vec<ClaudeSession>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeSession {
+    project_path: Option<PathBuf>,
+    file_mtime: Option<i64>,
+}
+
+// Only the session index supplies this association. Encoded folder names are ambiguous.
+fn claude_recent(root: &Path, policy: &Exclusions, since: i64, now: i64) -> BTreeMap<PathBuf, i64> {
+    use std::io::Read;
+    let mut recent = BTreeMap::new();
+    let Some(projects) = local_path(&root.join("projects"), policy) else { return recent };
+    let Ok(dirs) = std::fs::read_dir(&projects) else { return recent };
+    for dir in dirs.flatten() {
+        if !dir.file_type().is_ok_and(|ty| ty.is_dir()) { continue; }
+        let Some(index) = local_path(&dir.path().join("sessions-index.json"), policy) else { continue };
+        if !index.starts_with(&projects) { continue; }
+        let limit = 4 * 1024 * 1024;
+        if !std::fs::metadata(&index).is_ok_and(|m| m.is_file() && m.len() <= limit) { continue; }
+        let Ok(file) = std::fs::File::open(index) else { continue };
+        let reader = std::io::BufReader::new(file.take(limit + 1));
+        let Ok(index) = serde_json::from_reader::<_, ClaudeIndex>(reader) else { continue };
+        for session in index.entries {
+            let (Some(path), Some(millis)) = (session.project_path, session.file_mtime) else { continue };
+            let time = millis / 1000;
+            if (since..=now).contains(&time) {
+                recent.entry(path).and_modify(|last: &mut i64| *last = (*last).max(time)).or_insert(time);
+            }
+        }
+    }
+    recent
+}
+
 pub(crate) fn discover(policy: Exclusions, home: &Path) -> Discovery {
     let mut folders = BTreeMap::<PathBuf, Workspace>::new();
     let tools = inventory::catalog();
@@ -77,6 +115,17 @@ pub(crate) fn discover(policy: Exclusions, home: &Path) -> Discovery {
         }
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    if let Some(tool) = tools.iter().find(|t| t.id == "claude-code") {
+        for root in inventory::data_candidates(tool, home) {
+            for (cwd, time) in claude_recent(&root, &policy, now - 7 * 86400, now) {
+                if let Some(path) = project_folder(&cwd, &policy, false).filter(|path| path != home) {
+                    let item = folders.entry(path.clone()).or_insert_with(|| Workspace {path, ..Default::default()});
+                    item.recent.insert(tool.name.clone());
+                    item.last_used = Some(item.last_used.unwrap_or(time).max(time));
+                }
+            }
+        }
+    }
     for tool in tools.iter().filter(|t| matches!(t.id.as_str(), "codex"|"opencode")) {
         let (filename, query) = if tool.id == "codex" { ("state_5.sqlite", CODEX) } else { ("opencode.db", OPENCODE) };
         let databases: BTreeSet<_> = inventory::data_candidates(tool,home).iter()
@@ -110,6 +159,24 @@ pub(crate) fn discover(policy: Exclusions, home: &Path) -> Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn claude_index_uses_recorded_paths_and_recent_sessions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("my-project");
+        let index = tmp.path().join("projects").join("encoded-location");
+        std::fs::create_dir_all(&index).unwrap();
+        let sessions = serde_json::json!({"entries": [
+            {"projectPath":project,"fileMtime":10000},
+            {"projectPath":project,"fileMtime":20000},
+            {"projectPath":"old","fileMtime":2000},
+            {"projectPath":"future","fileMtime":65000},
+            {"sessionId":"missing-path"}
+        ]});
+        std::fs::write(index.join("sessions-index.json"), sessions.to_string()).unwrap();
+        assert_eq!(claude_recent(tmp.path(), &Exclusions::new(&[],false), 5, 40),
+            BTreeMap::from([(project, 20)]));
+        assert!(claude_recent(tmp.path(), &Exclusions::new(&[index],false), 5, 40).is_empty());
+    }
     #[test]
     fn process_evidence_requires_project_markers_and_respects_exclusions() {
         let tmp = tempfile::tempdir().unwrap();

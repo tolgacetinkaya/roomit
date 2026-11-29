@@ -1,0 +1,8 @@
+{
+  "name": "roomit-dependency-demo",
+  "private": true,
+  "dependencies": {
+    "left-pad": "1.3.0",
+    "lodash": "4.17.20"
+  }
+}
