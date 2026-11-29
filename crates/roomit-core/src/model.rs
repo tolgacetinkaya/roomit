@@ -65,6 +65,22 @@ impl PartialOrd for SizedEntry {
 pub struct Project {
     pub path: String,
     pub ecosystems: Vec<String>,
+    #[serde(default)]
+    pub node_modules: Option<ProjectSize>,
+    #[serde(default)]
+    pub last_file_change_time: Option<u64>,
+    #[serde(default)]
+    pub directory_created_time: Option<u64>,
+    #[serde(default)]
+    pub file_activity_complete: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSize {
+    #[serde(serialize_with = "serialize_bytes", deserialize_with = "deserialize_bytes")]
+    pub logical_bytes: u64,
+    pub size_complete: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

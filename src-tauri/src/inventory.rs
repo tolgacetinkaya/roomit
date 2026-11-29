@@ -16,6 +16,7 @@ pub(crate) fn catalog() -> Vec<Tool> {
 pub(crate) struct InstalledTool {
     pub id: String, pub name: String, pub kind: String,
     pub installations: Vec<String>, pub data_paths: Vec<String>, pub evidence: Vec<String>,
+    pub shares_codex_storage: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,7 +46,7 @@ pub(crate) fn data_candidates(tool: &Tool, home: &Path) -> Vec<PathBuf> {
     #[cfg(windows)] {
         let roaming = home.join("AppData/Roaming");
         let names: &[&str] = match tool.id.as_str() {
-            "cursor" => &["Cursor"], "windsurf" => &["Windsurf"], "claude" => &["Claude"],
+            "opendesign" => &["Open Design", "OpenDesign"], "cursor" => &["Cursor"], "windsurf" => &["Windsurf"], "claude" => &["Claude"],
             "lmstudio" => &["LM Studio"], "jan" => &["Jan"], "anythingllm" => &["anythingllm-desktop"],
             "antigravity" => &["Antigravity"], "trae" => &["Trae"],
             "qwen" => &["Qwen"], "kimi" => &["Kimi"], "zcode" => &["ZCode", "@zcodedesktop"], _ => &[],
@@ -53,10 +54,44 @@ pub(crate) fn data_candidates(tool: &Tool, home: &Path) -> Vec<PathBuf> {
         paths.extend(names.iter().map(|n| roaming.join(n)));
         if tool.id == "opencode" { paths.push(home.join("AppData/Local/opencode")); }
     }
-    #[cfg(target_os = "macos")] {
-        for name in &tool.app_names { paths.push(home.join("Library/Application Support").join(name)); }
+    #[cfg(target_os = "macos")]
+    paths.extend(mac_data_paths(tool, home));
+    if crate::computer::user_home().as_deref() == Some(home) {
+        let setting = match tool.id.as_str() {
+            "claude-code" => Some("CLAUDE_CONFIG_DIR"),
+            "codex" => Some("CODEX_HOME"),
+            "opendesign" => Some("OD_DATA_DIR"),
+            _ => None,
+        };
+        if let Some(dir) = setting.and_then(std::env::var_os).map(PathBuf::from) {
+            if local(&dir) && dir.parent().is_some() && dir != home && !home.starts_with(&dir)
+                && !dir.components().any(|c| c == std::path::Component::ParentDir) {
+                paths.push(dir);
+            }
+        }
     }
     paths
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_data_paths(tool: &Tool, home: &Path) -> Vec<PathBuf> {
+    let library = home.join("Library");
+    let support = library.join("Application Support");
+    let mut paths: Vec<_> = tool.app_names.iter().map(|name| support.join(name)).collect();
+    let extra: &[&str] = match tool.id.as_str() {
+        "chatgpt" => &["Application Support/com.openai.chat", "Caches/com.openai.chat"],
+        "codex" => &["Application Support/com.openai.codex", "Caches/Codex", "Logs/com.openai.codex"],
+        _ => &[],
+    };
+    paths.extend(extra.iter().map(|path| library.join(path)));
+    paths
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_unified_chatgpt(bundle: &Path) -> bool {
+    plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()
+        .and_then(|info| info.as_dictionary()?.get("CFBundleIdentifier")?.as_string()
+            .map(|id| id == "com.openai.codex")).unwrap_or(false)
 }
 
 pub(crate) fn discover() -> Result<Inventory, String> {
@@ -87,7 +122,11 @@ pub(crate) fn discover() -> Result<Inventory, String> {
         }
         let data_paths: Vec<_> = data_candidates(&tool, &home).into_iter().filter(|p| p.is_dir() && local(p)).map(|p| p.to_string_lossy().into_owned()).collect();
         if installations.is_empty() && evidence.is_empty() && data_paths.is_empty() { return None; }
-        Some(InstalledTool { id: tool.id, name: tool.name, kind: tool.kind, installations: installations.into_iter().collect(), data_paths, evidence: evidence.into_iter().collect() })
+        #[cfg(target_os = "macos")]
+        let shares_codex_storage = tool.id == "chatgpt" && app_candidates(&home, "ChatGPT").iter().any(|path| is_unified_chatgpt(path));
+        #[cfg(not(target_os = "macos"))]
+        let shares_codex_storage = false;
+        Some(InstalledTool { id: tool.id, name: tool.name, kind: tool.kind, installations: installations.into_iter().collect(), data_paths, evidence: evidence.into_iter().collect(), shares_codex_storage })
     }).collect();
     Ok(Inventory { tools, supported_count, warnings })
 }
@@ -161,6 +200,29 @@ fn store_packages(home: &Path, warnings: &mut Vec<String>) -> Vec<String> {
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test]
+    fn mac_chatgpt_profiles_have_separate_owners_and_require_bundle_evidence_for_sharing() {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path();
+        let tools = catalog();
+        let paths = |id| mac_data_paths(tools.iter().find(|tool| tool.id == id).unwrap(), home);
+        let classic = paths("chatgpt");
+        let codex = paths("codex");
+        assert!(classic.contains(&home.join("Library/Application Support/com.openai.chat")));
+        assert!(codex.contains(&home.join("Library/Application Support/Codex")));
+        assert!(classic.iter().all(|path| !codex.contains(path)));
+
+        let bundle = home.join("ChatGPT.app");
+        let contents = bundle.join("Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        assert!(!is_unified_chatgpt(&bundle));
+        for (id, expected) in [("com.openai.chat", false), ("com.openai.codex", true)] {
+            let mut info = plist::Dictionary::new();
+            info.insert("CFBundleIdentifier".into(), id.into());
+            plist::Value::Dictionary(info).to_file_binary(contents.join("Info.plist")).unwrap();
+            assert_eq!(is_unified_chatgpt(&bundle), expected);
+        }
+    }
     #[test] fn cli_discovery_checks_exact_files_without_executing_them() {
         let root = tempfile::tempdir().unwrap(); let tool = catalog().remove(0);
         let name = if cfg!(windows) { "codex.cmd" } else { "codex" };

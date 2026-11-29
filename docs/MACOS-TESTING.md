@@ -35,7 +35,9 @@ published to the Mac feed; a Git push or Windows-only release is not an update.
   on macOS in this version; it is not reported as zero.
 - One AI app's data scan, folder sizes, exclusions, progress and cancellation.
 - Show in Finder, saved results after restart, and the stale-results notice.
-- Manual update check (the first build should report up to date).
+- Minimize the main window, then choose **Roomit → Check for Updates…** next
+  to the Apple menu. The window should return and show either the installed
+  version or an available update with **Review update…**.
 
 Scans inspect filesystem metadata and do not delete files. macOS access-denied
 locations are skipped/reported; only grant access to folders you intend to scan.
