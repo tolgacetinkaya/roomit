@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatBytes, sizeLabel } from "./report";
 import type { SizedEntry } from "./report";
 import { pathName } from "./groups";
-import { icon } from "./icons";
-import { revealActions } from "./reveal";
+import { fileResult } from "./file-result";
+import { largeItemCopy as copy } from "./locales/en-large-items";
 
 import type {LocationContext} from "./project-context";
 
@@ -23,24 +23,23 @@ const node = (tag: string, text = "", className = ""): HTMLElement => {
   const element = document.createElement(tag); element.textContent = text; element.className = className; return element;
 };
 function entryCard(entry: SizedEntry, context:LocationContext, maximum:bigint): HTMLElement {
-  const card = node("article", "", "result-card size-result"); card.tabIndex = 0; card.dataset.revealOwner = "";
-  const heading = node("div", "", "member-heading");
-  const title = node("span", "", "size-entry-title");
-  title.append(icon(entry.kind === "file" ? "file" : "folder"), node("strong", pathName(entry.path)));
-  heading.append(title, node("span", sizeLabel(entry.logicalBytes, entry.sizeComplete)));
-  const bar=node("div","","size-track");
+  const linked=context.linkedProjects??[];
+  const project=context.project?copy.project(pathName(context.project)):linked.length?copy.session(pathName(linked[0]),linked.length-1):"";
+  const contextLabel=[project,...context.tools].filter(Boolean).join(" · ");
+  const {row,summary}=fileResult(entry.path,entry.kind==="file"?"file":"folder",sizeLabel(entry.logicalBytes,entry.sizeComplete),contextLabel);
+  const bar=node("span","","size-track");
   const fill=node("span");fill.style.width=String(maximum?Number(BigInt(entry.logicalBytes)*1000n/maximum)/10:0)+"%";
   bar.append(fill);bar.setAttribute("aria-hidden","true");
-  card.append(heading,bar,node("p",entry.path,"report-path"));
-  if(context.project){const owner=node("p","Project · "+pathName(context.project),"item-context");owner.title=context.project;card.append(owner);}
-  if(context.linkedProjects?.length){
-    const paths=context.linkedProjects;
-    const labels=paths.slice(0,2).map(pathName);
-    const links=node("p","Recent session projects · "+labels.join(", ")+(paths.length>2?" +"+String(paths.length-2):""),"item-context");
-    links.title=paths.join("\n");card.append(links);
+  summary.append(bar);
+  if(context.project)summary.after(node("p",copy.project(context.project),"item-context"));
+  if(linked.length){
+    const links=node("ul","","item-context");
+    for(const path of linked)links.append(node("li",path,"report-path"));
+    const sessions=document.createElement("details");sessions.className="project-help";
+    sessions.append(node("summary",copy.sessions(linked.length)),links);
+    row.lastElementChild?.before(sessions);
   }
-  if(context.tools.length)card.append(node("p",context.tools.join(" · "),"item-context"));
-  card.append(revealActions([entry.path])); return card;
+  return row;
 }
 
 export function renderSizeBrowser(indexId: string, minimum: bigint, search: string, lookup:(path:string)=>LocationContext): HTMLElement {
@@ -96,7 +95,9 @@ export function renderSizeBrowser(indexId: string, minimum: bigint, search: stri
       panel.setAttribute("aria-busy", String(busy)); progress.hidden = !busy; cancel.hidden = !busy;
       previous.disabled = busy || !page?.hasPrevious; next.disabled = busy || !page?.hasNext;
       previousTop.disabled = previous.disabled; nextTop.disabled = next.disabled;
-      count.textContent = total !== null ? `${new Intl.NumberFormat("en-US").format(BigInt(total))} ${kind === "file" ? "file" : "folder"} · Page ${pageNumber}` : busy ? "Loading…" : "—";
+      count.textContent = total !== null ? copy.pageCount(BigInt(total),kind,pageNumber) : busy ? "Loading…" : "—";
+      topControls.hidden = !page?.hasPrevious && !page?.hasNext;
+      previous.hidden = next.hidden = topControls.hidden;
     };
     const load = async (cursor: Cursor | null, direction: "next" | "previous", target: number): Promise<void> => {
       if (disposed) return;
@@ -114,7 +115,8 @@ export function renderSizeBrowser(indexId: string, minimum: bigint, search: stri
         const maximum=BigInt(response.entries[0]?.logicalBytes??"0");
         list.replaceChildren(...response.entries.map(entry=>entryCard(entry,lookup(entry.path),maximum)));
         if (!response.entries.length) list.append(node("div", "No items match this size and search.", "empty-note"));
-        status.textContent = response.entries.length ? `This page: ${response.entries.length} items shown.` : "No matches.";
+        status.className = "sr-only";
+        status.textContent = copy.shown(response.entries.length);
         if (cursor) { panel.scrollIntoView({ block: "start" }); heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
       } catch (error: unknown) {
         if (disposed || currentRequest !== requestId) return;

@@ -10,36 +10,39 @@
 .scan-coverage {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
 .scan-coverage .panel {min-width:0}
 .scan-coverage h3 {margin:0;font-size:16px}
-.coverage-mix {display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-top:20px}
-.coverage-ring {width:114px;height:114px;border-radius:50%;padding:10px;background:conic-gradient(var(--serigrafi-teal) 0 var(--file-share),var(--serigrafi-cherry) var(--file-share) 100%)}
-.coverage-ring.empty-ring {background:var(--subtle)}
-.coverage-ring > div {height:100%;border-radius:50%;background:var(--canvas);display:flex;align-items:center;justify-content:center;flex-direction:column}
-.coverage-ring strong {font-size:14px;overflow-wrap:anywhere;text-align:center}
-.coverage-ring small,.coverage-counts span {font-size:11px;color:var(--muted)}
-.coverage-counts {display:grid;gap:9px}
-.coverage-counts > div {display:grid;grid-template-columns:18px auto auto;align-items:center;gap:8px;border-left:3px solid var(--serigrafi-teal);padding-left:8px}
-.coverage-counts > div + div {border-color:var(--serigrafi-cherry)}
+.coverage-counts {display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:12px}
+.coverage-counts > div {display:flex;align-items:center;gap:6px}
+.coverage-counts span {font-size:12px;color:var(--muted)}
 .coverage-counts img,.coverage-line img {width:15px;height:15px}
 .diagnostic-counts {margin:14px 0 0}
-.diagnostic-counts > div {display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:7px 0;font-size:12px}
-.diagnostic-counts dd {margin:0;font-weight:650;font-variant-numeric:tabular-nums}
-.diagnostic-counts small {display:block;line-height:1.5;margin:.25rem 0}
+.diagnostic-counts details {border-top:1px solid var(--line)}
+.diagnostic-counts summary {padding:8px 0;cursor:pointer;font-size:13px}
+.diagnostic-counts strong {float:inline-end;font-variant-numeric:tabular-nums}
+.diagnostic-counts p {margin:0 0 12px}
 .coverage-log {margin-top:1rem}
 .coverage-log summary {cursor:pointer;font-weight:600}
 .scan-chip {display:inline-block;font-size:11px;padding:3px 9px;border-radius:99px;background:var(--active-surface);color:var(--active-ink)}
 .scan-chip.attention {background:var(--attention-surface)}
 .scan-coverage .attention {color:var(--attention)}
 .coverage-locations,.coverage-notes {grid-column:1/-1}
-.coverage-locations .group-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:12px;margin-top:14px}
-.coverage-root {border:1px solid var(--line);border-radius:12px;background:var(--subtle);padding:12px;min-width:0}
-.coverage-line {display:flex;gap:8px;align-items:center;font-size:12px}
-.coverage-line .scan-chip {margin-left:auto;flex-shrink:0}
-.coverage-bytes {display:block;font-size:15px;margin:9px 0}
-.coverage-root progress {display:block;width:100%;height:6px;accent-color:var(--serigrafi-teal);border:0;background:var(--subtle);border-radius:6px;overflow:hidden}
+.coverage-locations .group-list {display:grid;grid-template-columns:1fr;gap:0;margin-top:12px}
+.coverage-locations .coverage-root {min-width:0;border-top:1px solid var(--line);border-radius:0}
+.coverage-root > summary {cursor:pointer;padding:10px 4px}
+.coverage-root > summary:hover {background:var(--selected-surface)}
+.coverage-line {display:inline-flex;width:calc(100% - 1.5em);gap:8px;align-items:center;vertical-align:middle;font-size:13px}
+.coverage-line .scan-chip {margin-inline-start:auto}
+.coverage-bytes {min-width:7ch;text-align:end;font-variant-numeric:tabular-nums}
+.coverage-root progress {display:block;width:calc(100% - 2em);margin:6px 0 0 auto;height:3px;accent-color:var(--serigrafi-teal);border:0;background:var(--subtle);overflow:hidden}
+.coverage-root > .reveal-actions {margin-bottom:12px}
+.overview-profile {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:24px;margin-bottom:16px}
+.overview-profile h3 {margin:0 0 8px;font-size:16px}
+.overview-profile .storage-profile {margin:0}
+.overview-total p {margin-block:6px}
+.overview-reviews summary small {margin-inline-start:12px}
 .coverage-root progress::-webkit-progress-bar {background:var(--subtle)}
 .coverage-root progress::-webkit-progress-value {background:var(--serigrafi-teal)}
 .coverage-notes summary {cursor:pointer;font-size:13px;font-weight:600}
-@media(max-width:880px){.scan-coverage{grid-template-columns:1fr}}
+@media(max-width:880px){.scan-coverage,.overview-profile{grid-template-columns:1fr}.coverage-line{flex-wrap:wrap}.overview-reviews summary small{display:block;margin:4px 0}}
 @media(max-width:760px){#workspace-panel.control-workspace .resource-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}}
 
 .scan-readout .panel-heading {margin-bottom:4px}

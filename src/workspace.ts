@@ -7,6 +7,7 @@ import { storageSummary } from "./storage-map";
 import { toolLogo, toolId } from "./tool-logos";
 import { controlCopy } from "./locales/en-control";
 import { storageCopy } from "./locales/en-storage";
+import { snapshotDate } from "./snapshot";
 import { storageOwners } from "./tool-storage";
 import { formatMemory, toolUsage, gpuText, selectNetworkName } from "./workspace-model";
 import {activityState,prioritizeTools,runningToolIds} from "./tool-activity";
@@ -77,7 +78,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   const visible=()=>["control","tools","activity"].includes(current)&&!document.hidden;
   async function discover():Promise<void>{
     if(inventoryBusy)return;inventoryBusy=true;inventoryError="";renderTools();
-    try{inventory=await invoke<Inventory>("discover_ai_tools");document.querySelector("#installed-count")!.textContent=String(inventory.tools.filter(t=>t.evidence.length||t.installations.length).length);}
+    try{inventory=await invoke<Inventory>("discover_ai_tools");document.querySelector("#installed-count")!.textContent=String(inventory.tools.length);}
     catch(e){inventoryError=String(e);}finally{inventoryBusy=false;renderTools();updateCoverage();}
   }
   async function poll():Promise<void>{
@@ -107,19 +108,17 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     for (const [id, card] of memoryCards) card.update(observations.get(id));
     redrawCharts();
     updateNetwork();
-    if(sampleLabel)sampleLabel.textContent=monitorError?`Measurement unavailable: ${monitorError}`:paused?"Live monitoring paused.":snapshot?`Latest sample ${new Date(snapshot.sampledAtMs).toLocaleTimeString("en-US")} · Every 2 seconds` : "Collecting first sample…";
+    const state=toolState();
+    if(sampleLabel)sampleLabel.textContent=state==="live"&&snapshot?`Latest sample ${new Date(snapshot.sampledAtMs).toLocaleTimeString("en-US")} · Every 2 seconds`:state==="unavailable"?`Measurement unavailable: ${monitorError}`:state==="paused"?"Live monitoring paused.":"Collecting first sample…";
     for(const card of container.querySelectorAll<HTMLElement>("[data-tool-usage]")){
       const id=card.dataset.toolUsage!, usage=toolUsage(snapshot?.processes||[],id);
-      if (current === "control") {
-        card.textContent = snapshot ? controlCopy.ram(memoryText(usage.memory, snapshot.memoryTotal, displayMode)) : controlCopy.activity.waiting;
-        continue;
-      }
-      card.textContent=monitorError?"Live measurement unavailable":snapshot?usage.processes?`${usage.processes} processes · CPU ${percent(usage.cpu)} · RAM ${memoryText(usage.memory,snapshot.memoryTotal,displayMode)}`:"No running processes detected":"Waiting for live measurement…";
+      card.textContent=state!=="live"?controlCopy.activity[state]:snapshot&&usage.processes?`${controlCopy.processes(usage.processes)} · CPU ${percent(usage.cpu)} · RAM ${memoryText(usage.memory,snapshot.memoryTotal,displayMode)}`:"No running processes detected";
     }
     for(const card of container.querySelectorAll<HTMLElement>("[data-tool-gpu]")){
       const id=card.dataset.toolGpu!, usage=toolUsage(snapshot?.processes||[],id);
       const gpu=monitorError?undefined:snapshot?.gpuTools?.find(t=>t.toolId===id)?.reading;
-      card.textContent=`GPU · ${snapshot?(usage.processes?gpuText(gpu):"No running processes"):"Waiting for measurement"}`;
+      card.hidden=state!=="live"||!usage.processes;
+      card.textContent=`GPU · ${gpuText(gpu)}`;
       card.title=monitorError?`Live measurement unavailable: ${monitorError}`:gpu?.reason||(snapshot&&!usage.processes?"No running processes detected for this tool.":"GPU usage is unavailable for this tool. This does not mean zero usage.");
     }
     if(processes)renderProcesses();
@@ -133,42 +132,43 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     const focusedCard=active?.closest<HTMLElement>("article[data-tool-id]");
     const focusIndex=focusedCard&&active?[...focusedCard.querySelectorAll<HTMLElement>("button,summary,a,input,select")].indexOf(active):-1;
     const openGraphs = new Set([...memoryCards].filter(([, card]) => card.element.open).map(([id]) => id));
+    const expanded = new Set([...toolsList.querySelectorAll<HTMLDetailsElement>(".tool-disclosure[open]")].map(row=>row.parentElement?.dataset.toolId));
     memoryCards.clear();
     const opened=new Set(Array.from(toolsList.querySelectorAll<HTMLElement>("article[data-tool-id]")).filter(card=>card.querySelector<HTMLDetailsElement>("details.tool-evidence")?.open).map(card=>card.dataset.toolId));
     toolsList.replaceChildren();toolsList.setAttribute("aria-busy",String(inventoryBusy));
-    if(inventoryError && current !== "control")toolsList.append(el("p",`Tool discovery failed: ${inventoryError}. Running tools may still be shown from process measurements.`,"warning"));
-    if(!inventory&&!snapshot&&current!=="control"){toolsList.append(el("p",isTauri()?"Discovering installed AI tools…":"Tool discovery is available in the desktop app.","hint"));return;}
     const detected=new Map((inventory?.tools||[]).map(t=>[t.id,t]));
     for(const id of new Set(snapshot?.processes.filter(p=>p.toolId).map(p=>p.toolId!)||[])){
       if(!detected.has(id)){const tool=catalog.find(t=>t.id===id);if(tool)detected.set(id,{id,name:tool.name,kind:tool.kind,installations:[],dataPaths:[],evidence:["Running processes"]});}
     }
     const state=toolState(),running=runningToolIds(snapshot?.processes||[]);
     const tools=prioritizeTools([...detected.values()],running,state);
+    if(inventory)document.querySelector("#installed-count")!.textContent=String(tools.length);
     const runningCount=state==="live"?tools.filter(t=>running.has(t.id)).length:0;
-    if (current === "control") {
-      if (!runningCount) {
-        toolsList.append(el("p", controlCopy.activity[state], "hint"));
-      }
-      for (const tool of tools) {
-        if (state !== "live" || !running.has(tool.id)) continue;
-        const row = el("div", "", "running-tool-row");
-        const ram = el("span", "", "running-tool-ram");
-        ram.dataset.toolUsage = tool.id;
-        row.append(toolLogo(tool.id), el("strong", tool.name), ram);
-        toolsList.append(row);
-      }
-      updateLive();
-      return;
-    }
-    toolsList.append(el("p",state==="live"?`${runningCount} running now · ${tools.length-runningCount} other tools`:state==="paused"?"Monitoring paused · running status is not live":state==="unavailable"?"Running status unavailable · waiting for a successful measurement":"Checking which tools are running…","tool-activity-summary"));
-    if(!tools.length)toolsList.append(el("p","No installations or data folders matched the supported catalog. Custom or portable installations may not be detected.","hint"));
+    const dataOnly=tools.filter(tool=>!tool.evidence.length&&!tool.installations.length&&!running.has(tool.id)).length;
+    const summary=el("p","","tool-activity-summary");
+    summary.append(el("strong",inventory?controlCopy.discovered(tools.length):inventoryError?controlCopy.discoveryFailed:controlCopy.pendingDiscovery));
+    if(state==="live")summary.append(" · ",controlCopy.running(runningCount));
+    if(dataOnly)summary.append(" · ",controlCopy.dataOnly(dataOnly));
+    toolsList.append(summary);
+    if(inventoryError)toolsList.append(el("p",`Tool discovery failed: ${inventoryError}`,"warning"));
+    if(!inventory&&!snapshot&&!isTauri())toolsList.append(el("p","Tool discovery is available in the desktop app.","hint"));
+    if(inventory&&!tools.length&&current==="tools")toolsList.append(el("p","No installations or data folders matched the supported catalog.","hint"));
     for(const tool of tools){
-      const card=el("article","","installed-tool");card.dataset.toolId=tool.id;const heading=el("div","","installed-tool-heading"),copy=el("div");copy.append(el("h3",tool.name),el("p",tool.kind,"hint"));
-      const isRunning=state==="live"&&running.has(tool.id);card.classList.toggle("is-running",isRunning);
+      const isRunning=state==="live"&&running.has(tool.id);
+      if(current==="control"&&!isRunning)continue;
+      const card=el("article","","installed-tool");card.dataset.toolId=tool.id;
+      card.classList.toggle("is-running",isRunning);
+      const disclosure=document.createElement("details");disclosure.className="tool-disclosure";disclosure.open=expanded.has(tool.id);
+      const heading=el("summary","","installed-tool-heading");
+      const copy=el("span","","tool-identity");copy.append(el("strong",tool.name),el("small",tool.kind));
       const badge=el("span",isRunning?"Running now":state==="paused"?"Paused":state==="unavailable"?"Status unavailable":state==="waiting"?"Checking status":tool.evidence.length||tool.installations.length?"Detected":"Data only",isRunning?"tool-state running-state":"tool-state data-only");
       badge.title=isRunning?"A process is running on this device. This does not necessarily mean an AI request is being processed.":"Installation evidence and live running status are separate.";heading.append(toolLogo(tool.id),copy,badge);
       const usage=el("p","","tool-live");usage.dataset.toolUsage=tool.id;
       const gpu=el("p","GPU · Waiting for measurement","tool-gpu");gpu.dataset.toolGpu=tool.id;
+      const body=el("div","","tool-detail-body");
+      disclosure.append(heading,body);card.append(disclosure);toolsList.append(card);
+      body.append(el("h3",controlCopy.live),usage,gpu);
+      if(current==="control")continue;
       const details=document.createElement("details");details.className="tool-evidence";details.open=opened.has(tool.id);const summary=document.createElement("summary");summary.textContent="Discovery evidence and locations";details.append(summary);
       for(const evidence of tool.evidence)details.append(el("p",evidence,"hint"));
       if(!tool.evidence.length&&!tool.installations.length)details.append(el("p","A data folder is not proof of installation. It may remain from a previous installation.","hint"));
@@ -177,19 +177,21 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       details.append(revealActions(paths));
       const memory = toolMemoryCard(tool.name, openGraphs.has(tool.id));
       memoryCards.set(tool.id, memory);
-      card.append(heading,usage,gpu,memory.element);
+      body.append(memory.element,el("h3",controlCopy.lastScan));
       const groupFor = (id:string) => groups?.ai.find(group => toolId(group.title) === id);
       const scopedTo = (id:string) => report?.scope === "ai" && report.aiToolId === id;
-      for (const owner of storageOwners(tool, Boolean(groupFor(tool.id)) || scopedTo(tool.id))) {
+      const owners=storageOwners(tool, Boolean(groupFor(tool.id)) || scopedTo(tool.id));
+      if(report&&owners.some(owner=>groupFor(owner)||scopedTo(owner)))body.append(el("p",snapshotDate(report.scannedAtMs),"hint"));
+      for (const owner of owners) {
         const shared = owner !== tool.id;
         const group = groupFor(owner);
         const size = scopedTo(owner) && report ? sizeLabel(report.stats.totalLogicalBytes, report.totalSizeComplete && report.status === "completed")
           : group ? sizeLabel(group.logicalBytes, Boolean(report?.totalSizeComplete) && group.sizeComplete) : storageCopy.unmeasured;
-        const label = shared ? storageCopy.sharedCodex : tool.sharesCodexStorage ? storageCopy.chatgptOnly : scopedTo(owner) ? "Latest app scan" : "Scanned data";
+        const label = shared ? storageCopy.sharedCodex : tool.sharesCodexStorage ? storageCopy.chatgptOnly : controlCopy.dataOnDisk;
         const bytes = el("div","","tool-storage");
         bytes.append(el("span",label),el("strong",size));
-        card.append(bytes);
-        if(tool.id==="codex"||tool.id==="claude-code") card.append(categoryPanel(tool.id,report));
+        body.append(bytes);
+        if(report?.breakdown?.[tool.id])body.append(categoryPanel(tool.id,report));
         const actions=el("div","","tool-scan-actions");
         if(scanTool){
           const scan=document.createElement("button");scan.type="button";scan.className="secondary";
@@ -202,9 +204,9 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
           const view=document.createElement("button");view.type="button";view.className="text-button";
           view.textContent=shared?storageCopy.viewShared:"View scanned data";view.onclick=()=>navigate("ai",group?.id);actions.append(view);
         }
-        card.append(actions);
+        body.append(actions);
       }
-      card.append(details);toolsList.append(card);
+      body.append(details);
     }
     if(focusedCard&&focusIndex>=0){const restored=[...toolsList.querySelectorAll<HTMLElement>("article[data-tool-id]")].find(card=>card.dataset.toolId===focusedCard.dataset.toolId);restored?.querySelectorAll<HTMLElement>("button,summary,a,input,select")[focusIndex]?.focus({preventScroll:true});}
     updateLive();
@@ -256,7 +258,8 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       const layout = el("div", "", "control-layout");
       const running = el("section", "", "panel control-running");
       toolsList = el("div", "", "running-tool-list");
-      running.append(el("h2", controlCopy.running), toolsList);
+      sampleLabel=el("p","","hint");
+      running.append(el("h2", controlCopy.live), sampleLabel,toolsList);
       const links = el("div", "", "control-running-links");
       for (const [view, text] of [["tools", controlCopy.allTools], ["activity", controlCopy.resources]] as const) {
         const button = document.createElement("button");
@@ -267,7 +270,9 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
         links.append(button);
       }
       running.append(links);
-      layout.append(storageSummary(groups, report, tool => navigate("ai", tool)), running);
+      const storage=storageSummary(groups, report, tool => navigate("ai", tool));
+      storage.prepend(el("h2",controlCopy.lastScan));
+      layout.append(running,storage);
       container.append(layout);
       renderTools();
       return;
@@ -284,8 +289,8 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       container.append(el("p","Last 2 minutes · Samples every 2 seconds","history-note hint"));
     }
     if(current!=="activity"){
-      const panel=el("section","","tool-inventory panel"),heading=el("div","","panel-heading"),title=el("div");title.append(el("h2","Your AI tools"));
-      const refresh=document.createElement("button");refresh.type="button";refresh.className="secondary";refresh.textContent="Refresh discovery";refresh.disabled=!isTauri();refresh.onclick=()=>void discover();heading.append(title,refresh);panel.append(heading);
+      const panel=el("section","","tool-inventory panel"),heading=el("div","","panel-heading"),title=el("div");title.append(el("h2",controlCopy.live));
+      const refresh=document.createElement("button");refresh.type="button";refresh.className="secondary";refresh.textContent="Refresh discovery";refresh.disabled=!isTauri();refresh.onclick=()=>void discover();heading.append(title,refresh);panel.append(heading,liveHeader);
       const disclosure=document.createElement("details");disclosure.className="catalog-note";const summary=document.createElement("summary");summary.textContent=`Discovery scope · ${inventory?.supportedCount||catalog.length} tools`;disclosure.append(summary,el("p",`${catalog.map(t=>t.name).join(" · ")}. Checks PATH, known app locations, and installation records. Custom installations, plugins, WSL, container internals, and AI websites are not automatically discovered.`,"hint"));
       toolsList=el("div","","installed-tools");panel.append(toolsList);
       disclosure.append(el("p",`A tool card shows its CPU and RAM history after ${OBSERVATION_MINUTES} observed minutes at or below ${CPU_CEILING}% of device CPU with at least ${formatMemory(String(RAM_FLOOR))} resident RAM. Monitoring gaps restart the timer. Tools can still be serving requests.`,"hint"));

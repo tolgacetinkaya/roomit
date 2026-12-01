@@ -5,7 +5,7 @@ export const dependencyCopy = {
   choose: "Choose project folder",
   select: "Review dependencies",
   selectLabel: (name: string) => `Review dependencies for ${name}`,
-  intro: "Choose a folder or review a project below",
+  intro: "Check for known vulnerabilities and deprecated packages.",
   finding: "Looking for local JavaScript projects…",
   missing: "No project with a supported lockfile was found. Choose the folder containing package.json and its lockfile.",
   retry: "Find projects again",

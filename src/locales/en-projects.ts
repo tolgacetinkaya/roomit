@@ -1,5 +1,6 @@
 export const projectCopy = {
   workspaces: "Open and recent projects",
+  workspaceCounts: (visible:number, running:number) => `${visible} ${visible===1?"project":"projects"} · ${running} open`,
   refresh: "Refresh",
   checking: "Checking…",
   openIn: (tools: string[]) => `Open in ${tools.join(", ")}`,
@@ -8,6 +9,7 @@ export const projectCopy = {
   workspaceHelp: "How projects are found",
   noWorkspaces: "No matching open or recent projects",
   scanned: "Scanned projects",
+  measureAgain: "Rescan to measure",
   activityHelp: "How activity is measured",
   search: "Search projects",
   workspaceEvidence: "Open projects use process working folders. Recent activity uses the last seven days of available Codex, Claude Code and OpenCode session metadata.",

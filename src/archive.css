@@ -18,8 +18,5 @@
 .archive-config [role=status],.archive-results .warning {overflow-wrap:anywhere}
 .archive-config [role=status]:empty {display:none}
 .archive-results .archive-total {color:var(--ink);font-weight:650}
-.archive-grid .archive-card {min-width:0;padding:16px}
-.archive-card .member-heading {align-items:baseline;flex-wrap:wrap;overflow-wrap:anywhere;gap:10px}
-.archive-card .report-path,.archive-results>.report-path {overflow-wrap:anywhere}
-.archive-card .item-context {display:block;margin-top:8px}
+.archive-results>.report-path {overflow-wrap:anywhere}
 .archive-results .view-switch {margin-top:12px}

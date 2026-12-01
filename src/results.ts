@@ -90,14 +90,20 @@ function groupCard(group: ResultGroup, listedBytes?: bigint, projectReview?: {st
   const context = group.kind === "ai" ? storageCopy.locations(group.items.length) : `${location}${group.tools.join(" · ")} · ${formatCount(group.items.length)} locations`;
   const modules = group.nodeModules;
   const size = projectReview
-    ? `node_modules · ${modules ? sizeLabel(modules.logicalBytes, modules.sizeComplete) : "Rescan to measure"}`
+    ? modules ? sizeLabel(modules.logicalBytes, modules.sizeComplete) : projectCopy.measureAgain
     : sizeLabel(group.logicalBytes, group.sizeComplete);
   const card = expandable(group.title, projectReview?.status ?? context, size, () => {
     const body = node("div", "", "group-content");
     if (group.location) body.append(node("p", group.location, "report-path"));
     if (projectReview) body.append(projectReview.details, node("p", [group.tools.join(", "), `Recognized outputs and dependencies · ${sizeLabel(group.logicalBytes, group.sizeComplete)}`].filter(Boolean).join(" · "), "hint"));
     body.append(paged(group.items, findingRow, 20)); return body;
-  }, group.location ? [group.location] : group.items.map((item) => item.path), group.kind === "ai" ? group.title : undefined);
+  }, projectReview ? [] : group.location ? [group.location] : group.items.map((item) => item.path), group.kind === "ai" ? group.title : undefined);
+  if (projectReview) {
+    card.classList.add("result-card");
+    card.dataset.projectRow="measured:"+group.location;
+    card.querySelector(".group-right .group-subtitle")!.textContent = "node_modules";
+    attachReveal(card, [group.location]);
+  }
   card.title = group.location || group.title;
   if (group.kind === "ai") {
     card.classList.add("ai-result");
@@ -196,27 +202,23 @@ function scanCoverage(report: InspectionReport, query:string): HTMLElement {
   const summary=node("section","","panel coverage-summary");
   const state=report.status==="completed"?(report.totalSizeComplete?"Completed":"Partial sizes"):report.status==="cancelled"?"Cancelled":"Limited";
   const head=node("div","","panel-heading");
-  head.append(node("h3","Measured space"),node("span",state,state==="Completed"?"scan-chip":"scan-chip attention"));
-  summary.append(head,node("strong",sizeLabel(stats.totalLogicalBytes,report.totalSizeComplete&&report.status==="completed"),"coverage-size"),node("p",report.root,"report-path"));
+  head.append(node("h3",coverageCopy.measured),node("span",state,state==="Completed"?"scan-chip":"scan-chip attention"));
+  const scope=node("p",pathName(report.root),"hint");scope.title=report.root;
+  summary.append(head,node("strong",sizeLabel(stats.totalLogicalBytes,report.totalSizeComplete&&report.status==="completed"),"coverage-size"),scope);
   const counts=node("div","","coverage-counts");
-  for(const [label,count,symbol] of [["Files",stats.filesScanned,"file"],["Folders",stats.directoriesScanned,"folder"]] as const){
+  for(const [label,count,symbol] of [[coverageCopy.files,stats.filesScanned,"file"],[coverageCopy.folders,stats.directoriesScanned,"folder"]] as const){
     const item=node("div");item.append(icon(symbol),node("strong",formatCount(count)),node("span",label));counts.append(item);
   }
-  const measuredItems=stats.filesScanned+stats.directoriesScanned;
-  const ring=node("div","","coverage-ring");ring.setAttribute("aria-hidden","true");
-  if(measuredItems>0)ring.style.setProperty("--file-share",String(stats.filesScanned/measuredItems*100)+"%");
-  else ring.classList.add("empty-ring");
-  const center=node("div");center.append(node("strong",formatCount(measuredItems)),node("small","items"));ring.append(center);
-  const contents=node("div","","coverage-mix");contents.append(ring,counts);summary.append(contents);
+  summary.append(counts);
   const notes = scanNotes(report, query);
   const issues=node("section","","panel scan-diagnostics");
   issues.append(node("h3",coverageCopy.title), node("p",notes.summary));
-  const counters=node("dl","","diagnostic-counts");
+  const counters=node("div","","diagnostic-counts");
   for (const {label,explanation,count} of notes.reasons) {
-    const row = node("div");
-    const term = node("dt",label);
-    term.append(node("small",explanation,"hint"));
-    row.append(term,node("dd",formatCount(count)));
+    const row = document.createElement("details");
+    const reason = node("summary",label);
+    reason.append(node("strong",formatCount(count)));
+    row.append(reason,node("p",explanation,"hint"));
     counters.append(row);
   }
   if (notes.reasons.length) issues.append(counters);
@@ -240,20 +242,23 @@ function scanCoverage(report: InspectionReport, query:string): HTMLElement {
   if(total>0n)locations.append(node("p","Share of measured bytes by location","hint"));
   const labels={completed:"Completed",limited:"Limited",cancelled:"Cancelled",failed:"Inaccessible",notScanned:"Not scanned",excluded:"Excluded"};
   const rootRow=(root:InspectionReport["roots"][number])=>{
-    const row=node("div","","coverage-root"),line=node("div","","coverage-line");
+    const row=document.createElement("details");row.className="coverage-root";
+    const heading=node("summary"),line=node("span","","coverage-line");
     const rootLabel = root.status === "completed" && !root.sizeComplete ? "Partial sizes" : labels[root.status];
-    line.append(icon("folder"),node("strong",root.path,"coverage-path"),node("span",rootLabel,"scan-chip"+(root.status==="excluded"||root.status==="completed"&&root.sizeComplete?"":" attention")));
-    row.append(line);
+    const name=[report.aiRootOwners?.[root.path],pathName(root.path)].filter(Boolean).join(" · ");
+    line.append(icon("folder"),node("strong",name,"coverage-path"),node("span",rootLabel,"scan-chip"+(root.status==="excluded"||root.status==="completed"&&root.sizeComplete?"":" attention")));
+    row.open=Boolean(query.trim())&&!name.toLowerCase().includes(query.trim().toLowerCase());
+    heading.append(line);heading.title=root.path;row.append(heading,node("p",root.path,"report-path"));
     if(measured(root)){
       const size=sizeLabel(root.logicalBytes,root.sizeComplete&&root.status==="completed");
-      row.append(node("strong",size,"coverage-bytes"));
+      line.append(node("strong",size,"coverage-bytes"));
       if(total>0n){
         const bar=document.createElement("progress");bar.max=1;bar.value=Number(BigInt(root.logicalBytes))/Number(total);
-        bar.setAttribute("aria-label",`${root.path} share of measured bytes`);row.append(bar);
+        bar.setAttribute("aria-label",`${root.path} share of measured bytes`);heading.append(bar);
       }
     }
     if(root.error)row.append(node("p",root.error,"warning"));
-    attachReveal(row,[root.path],true);return row;
+    attachReveal(row,[root.path]);return row;
   };
   const matching=roots.filter(root=>root.path.toLowerCase().includes(query.trim().toLowerCase()));
   locations.append(matching.length?paged(matching,rootRow):empty(query?"No matching location.":"No location details in this report."));layout.append(locations);
@@ -304,32 +309,30 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
       container.append(locations);
     }
   }
-  if (view === "overview") {
-    const metrics = node("div", "", "metrics");
-    for (const [label, value, hint] of [
-      ["Size inspected", sizeLabel(report.stats.totalLogicalBytes, report.totalSizeComplete), `${formatCount(report.stats.filesScanned)} files inspected`],
-      ["Recognized space", sizeLabel(report.stats.recognizedLogicalBytes, report.totalSizeComplete), "Recognized software, AI, and protected data"],
-      ["Software / AI groups", `${formatCount(grouped.projects.length)} / ${formatCount(grouped.ai.length)}`, "Organized by project and tool"],
-    ]) { const card = node("div", "", "metric"); card.append(node("span", label), node("strong", value), node("small", hint)); metrics.append(card); }
-    container.append(metrics);
-  }
   if(view==="overview"){
-    const panel=node("section","","panel storage-profile");
-    panel.append(node("h3","Space by category"));
-    const ranked=[["AI tool data",grouped.ai],["Project outputs and dependencies",grouped.projects],["Other protected data",grouped.protected]] as const;
+    const panel=node("section","","panel overview-profile");
+    const total=node("div","","overview-total");
+    const complete=report.totalSizeComplete&&report.status==="completed";
+    total.append(node("h3",coverageCopy.measured),node("strong",sizeLabel(report.stats.totalLogicalBytes,complete),"coverage-size"),
+      node("p",`${coverageCopy.files} · ${formatCount(report.stats.filesScanned)}`,"hint"));
+    if(report.stats.recognizedLogicalBytes!==report.stats.totalLogicalBytes)total.append(node("p",`${coverageCopy.recognized} · ${sizeLabel(report.stats.recognizedLogicalBytes,complete)}`,"hint"));
+    const chart=node("div","","storage-profile");chart.append(node("h3",coverageCopy.categories));
+    const labels=coverageCopy.category;
+    const ranked=[[labels.ai,grouped.ai],[labels.projects,grouped.projects],[labels.protected,grouped.protected]] as const;
     const measured=BigInt(report.stats.totalLogicalBytes);
     const rows:{name:string;bytes:bigint}[]=ranked.map(([name,items])=>({name,bytes:items.reduce((sum,g)=>sum+BigInt(g.logicalBytes),0n)}));
     const identified=rows.reduce((sum,r)=>sum+r.bytes,0n);
-    if(measured>identified)rows.push({name:"Other measured space",bytes:measured-identified});
-    for(const row of rows){
+    if(measured>identified)rows.push({name:labels.other,bytes:measured-identified});
+    rows.sort((a,b)=>a.bytes>b.bytes?-1:a.bytes<b.bytes?1:0);
+    if(!measured)chart.append(node("p",coverageCopy.noBytes,"hint"));
+    for(const row of rows.filter(row=>row.bytes>0n)){
       const line=node("div","","profile-row");line.append(node("span",row.name),node("strong",formatBytes(String(row.bytes))));
       const bar=node("div","","size-track"), fill=node("span");
-      fill.style.width=String(measured?Number(row.bytes*1000n/measured)/10:0)+"%";bar.append(fill);line.append(bar);panel.append(line);
+      fill.style.width=String(measured?Number(row.bytes*1000n/measured)/10:0)+"%";bar.append(fill);line.append(bar);chart.append(line);
     }
-    container.append(panel);
+    panel.append(total,chart);container.append(panel);
   }
   const groupSummaryTruncated = report.resultsTruncated && view !== "largest";
-  if(view==="overview")container.append(growthPanel(report),modelPanel(report));
   if (groupSummaryTruncated || (view !== "details" && (!report.totalSizeComplete || report.status !== "completed"))) {
     const notice = node("div", "", "result-notice");
     notice.append(node("span", groupSummaryTruncated ? "Group summaries are limited. All measured files and folders are available in Large items." : coverageCopy.partialNotice));
@@ -340,11 +343,20 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
   const protectedGroups = filterGroups(grouped.protected, query);
   if (view === "projects") container.append(projectResults(report, projects, workspaces, query));
   if (view === "overview") {
-    container.append(section("Software projects", projects.length, projects.length > 6 ? () => navigate("projects") : undefined));
-    container.append(node("p", "Project cards show the total of recognized outputs and dependencies.", "hint"));
-    container.append(projects.length ? paged(projects.slice(0, 6), group => groupCard(group)) : empty(query ? "No projects match your search." : "No software projects were found in this scan."));
+    if(projects.length){
+      container.append(section("Software projects", projects.length, projects.length > 6 ? () => navigate("projects") : undefined),
+        paged(projects.slice(0, 6), group => groupCard(group)));
+    }
     const ai = sortGroups(filterGroups(grouped.ai, query), sort);
-    container.append(section("AI tools", ai.length), ai.length ? paged(ai, group => groupCard(group, aiBytes)) : empty(query ? "No AI tools match your search." : "No recognized AI data found in this scope. Use New scan to select a custom folder."));
+    if(ai.length)container.append(section("AI tools", ai.length,undefined,ai.length===1?"tool":"tools"),paged(ai, group => groupCard(group, aiBytes)));
+    if(!ai.length&&!projects.length&&!protectedGroups.length)container.append(empty(query?coverageCopy.noMatches:coverageCopy.noGroups));
+    const reviews=document.createElement("details");reviews.className="additional-details overview-reviews";
+    const heading=node("summary",coverageCopy.changesAndModels);
+    const counts=[];
+    if(report.growth?.previousMs)counts.push(coverageCopy.changeCount(formatCount(report.growth.changes.length)));
+    if(report.modelGroups)counts.push(coverageCopy.modelCount(formatCount(report.modelGroups.length)));
+    if(counts.length)heading.append(node("small",counts.join(" · "),"hint"));
+    reviews.append(heading,growthPanel(report),modelPanel(report));container.append(reviews);
   }
   if (view === "ai") {
     const diagnostics = node("div", "", "ai-report-details");

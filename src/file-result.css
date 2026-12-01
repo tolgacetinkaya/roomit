@@ -1,0 +1,28 @@
+.file-result {min-width:0;align-self:start}
+.file-result > summary {
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;
+  gap:4px 10px;padding:12px 16px;min-height:44px;cursor:pointer;list-style:none;
+}
+.file-result > summary::-webkit-details-marker {display:none}
+.file-result > summary::after {
+  content:"";grid-area:1/4;width:6px;height:6px;border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);
+}
+.file-result[open] > summary::after {transform:rotate(45deg)}
+.file-result > summary:hover {background:var(--selected-surface)}
+.file-result > summary:focus-visible {outline:2px solid var(--focus);outline-offset:-2px}
+.file-result > summary > strong {overflow-wrap:anywhere}
+.file-result-size {font-variant-numeric:tabular-nums;text-align:end;max-width:13em}
+.file-result > summary > small {grid-column:2/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.file-result > summary > .size-track {grid-column:2/-1;display:block;margin:4px 0 0}
+.file-result > p {margin:8px 16px;overflow-wrap:anywhere}
+.file-result > .project-help {margin:8px 16px}
+.file-result > .reveal-actions {padding:6px 16px 12px}
+.size-browser:not(.size-grid) .size-page-list {gap:0}
+.size-browser:not(.size-grid) .file-result {border-width:1px 0 0;background:transparent;border-radius:0}
+.size-browser:not(.size-grid) .size-track {max-width:12em}
+.project-review .group-right strong {font-size:16px}
+.project-review .group-card > summary {padding:12px 16px}
+.project-review .group-label {overflow-wrap:anywhere}
+.project-review .group-right {flex-shrink:1}
+.project-review .group-subtitle {font-size:12px}

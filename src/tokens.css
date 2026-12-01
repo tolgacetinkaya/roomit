@@ -6,6 +6,7 @@
   --ink: #f5f2e9;
   --muted: #bbbcb6;
   --line: #484b49;
+  --field-border: #848981;
   --selected-surface: #353837;
   --subtle: #303230;
   --accent: #ebe9dd;
@@ -67,6 +68,7 @@
   --ink: #262824;
   --muted: #555b53;
   --line: #c6c8bd;
+  --field-border: #777e73;
   --selected-surface: #e3e5dc;
   --subtle: #e9e9df;
   --accent: #292d29;
