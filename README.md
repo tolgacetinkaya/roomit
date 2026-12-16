@@ -52,6 +52,8 @@ Overview and Scan details describe the latest scan. For per-project dependency s
 
 ### Choose what to scan
 
+To review JavaScript dependencies in a local build, open **Projects → Choose project folder** and select a repository or the folder containing its lockfile. You can also select **Review dependencies** on a discovered project. Roomit looks for a lockfile alongside `package.json` and offers a choice when it finds multiple projects. **Check online** sends eligible package names and locked versions to npm and OSV. Findings include the publisher's deprecation reason or a known security advisory, with a reported fix when available. Copy the update steps or a project-specific AI prompt to review the changes yourself.
+
 | New scan | Archive candidates |
 | --- | --- |
 | [![New scan with choices for known AI locations, one folder, one disk or the whole computer.](docs/media/sample-new-scan.webp)](docs/media/sample-new-scan.webp) | [![Archive candidates in Large items, showing why personal files or collections meet a size threshold.](docs/media/sample-archive.webp)](docs/media/sample-archive.webp) |

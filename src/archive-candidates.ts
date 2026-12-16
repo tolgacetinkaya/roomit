@@ -5,7 +5,8 @@ import {formatGb, parseMinimumGb} from "./size-filter";
 import {formatBytes, formatCount} from "./report";
 import type {ScanProgress} from "./report";
 import {pathKey, pathName} from "./groups";
-import {revealActions, installRevealShortcut} from "./reveal";
+import {installRevealShortcut} from "./reveal";
+import {fileResult} from "./file-result";
 
 interface Folder {label:string; path:string}
 interface Snapshot {id:string; roots:string[]; complete:boolean; warnings:string[]; filesScanned:number}
@@ -20,9 +21,6 @@ function button(label:string,action:()=>void,cls="secondary"){
   const btn=node("button",label,cls);btn.type="button";btn.onclick=action;return btn;
 }
 function candidateCard(row:Candidate,kind:Kind,minimum:bigint){
-  const card=node("article","","result-card archive-card");card.tabIndex=0;card.dataset.revealOwner="";
-  const head=node("div","","member-heading");
-  head.append(node("strong",pathName(row.path)),node("strong",formatBytes(row.bytes)));
   const category=copy.category[row.category]??copy.category.mixed;
   const bytes = BigInt(row.bytes);
   // Keep everyday totals short, but show exact GB if rounding would obscure the cutoff.
@@ -36,8 +34,10 @@ function candidateCard(row:Candidate,kind:Kind,minimum:bigint){
     : copy.fileReason(copy.fileTypes[row.category] ?? copy.fileTypes.mixed, size);
   let reason = minimum ? copy.meetsMinimum(measurement, formatGb(minimum)) : copy.noMinimum(measurement);
   if (kind === "file" && row.category === "installer") reason += " " + copy.installerNote;
-  card.append(head,node("span",category,"item-context"),node("p",reason),node("p",row.path,"report-path"),revealActions([row.path]));
-  return card;
+  const context=kind==="folder"?`${category} · ${copy.fileCount(row.count)}`:category;
+  const result=fileResult(row.path,kind,formatBytes(row.bytes),context);
+  result.summary.after(node("p",reason));
+  return result.row;
 }
 
 export function installArchive(blocked:()=>boolean,onBusy:()=>void) {
@@ -63,7 +63,7 @@ export function installArchive(blocked:()=>boolean,onBusy:()=>void) {
   const progress=node("progress");progress.setAttribute("aria-label",copy.scanning);
   config.append(scope,size,controls,progress,status);
   const result=node("section","","panel archive-results");
-  const title=node("h3",copy.results),scopeInfo=node("p","","report-path"),changed=node("p",copy.scopeChanged,"warning");
+  const title=node("h3",copy.results),scopeInfo=node("details","","project-help"),changed=node("p",copy.scopeChanged,"warning");
   title.tabIndex=-1;
   const warnings=node("details"),warningTitle=node("summary",copy.details);warnings.append(warningTitle);
   const modes=node("div","","view-switch");
@@ -137,7 +137,8 @@ export function installArchive(blocked:()=>boolean,onBusy:()=>void) {
       const report=await invoke<Snapshot>("scan_archive",{paths:[...selected].map(key=>options.get(key)!.path),scanId:id,onProgress});
       snapshot=report;requestedScope=scopeKey;
       status.textContent=formatCount(report.filesScanned)+" "+copy.filesScanned+(report.complete?"":" · "+copy.incomplete);
-      scopeInfo.textContent=copy.previousScan+" · "+report.roots.join(" · ");
+      scopeInfo.open=false;
+      scopeInfo.replaceChildren(node("summary",copy.roots(report.roots.length)),...report.roots.map(path=>node("p",path,"report-path")));
       warnings.replaceChildren(warningTitle,...report.warnings.map(w=>node("p",w,"hint")));warnings.hidden=!report.warnings.length;
       sync();await loadPage(1);
       if(!panel.hidden){title.focus({preventScroll:true});result.scrollIntoView({block:"start"});}

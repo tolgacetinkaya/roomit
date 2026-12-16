@@ -6,7 +6,7 @@ import { groupReport } from "./groups";
 import type { GroupedReport, GroupSort } from "./groups";
 import { renderResults } from "./results";
 import {storageCopy} from "./locales/en-storage";
-import {workspacePages} from "./locales/en-workspace";
+import {inspectionCopy,workspacePages} from "./locales/en-workspace";
 import { renderStorageMap } from "./storage-map";
 import type { ResultView } from "./results";
 import { scanTarget, usedPercent } from "./scan";
@@ -37,6 +37,8 @@ import "./serigrafi.css";
 import {pathName,pathKey} from "./groups";
 import {revealActions} from "./reveal";
 import type {ProjectDiscovery} from "./project-context";
+import {dependencyButton, dependencyPanel} from "./dependency-review";
+import {projectCopy} from "./locales/en-projects";
 
 function element<T extends HTMLElement>(selector: string): T {
   const result = document.querySelector<T>(selector);
@@ -210,6 +212,7 @@ diskSelect.addEventListener("change", () => {
 });
 
 const search = element<HTMLInputElement>("#result-search");
+const viewQueries = new Map<ResultView,string>();
 const caption = element<HTMLParagraphElement>("#result-caption");
 const sizeForm = element<HTMLFormElement>("#size-filter-form");
 const sortSelect = element<HTMLSelectElement>("#result-sort");
@@ -258,7 +261,7 @@ for(const [value,label] of [["all",archiveCopy.all],["archive",archiveCopy.candi
   const tab=document.createElement("button");tab.type="button";tab.textContent=label;tab.dataset.largeMode=value;
   tab.className="secondary";tab.onclick=()=>{largeMode=value;renderCurrent();};largeNav.append(tab);
 }
-sizeForm.before(largeNav);sizeForm.after(archive.panel);
+resultsHeader.before(largeNav);sizeForm.after(archive.panel);
 const workspace = installWorkspace(element("#workspace-panel"), navigate, startAiScan,
   () => !isTauri() || Boolean(archive?.busy()) || archiveBlocked());
 const shell = installShell(navigate, openScanSetup);
@@ -275,16 +278,20 @@ function openScanSetup(): void {
   scanPanel.scrollIntoView({ block: "start" });
   modeInputs.find(radio => radio.checked)?.focus({ preventScroll: true });
 }
-element("#quick-ai-scan").addEventListener("click", () => startAiScan());
+const isInspectionView=()=>currentView==="overview"||currentView==="projects"||currentView==="largest"||currentView==="details";
+element("#quick-ai-scan").addEventListener("click", () => {
+  if(isInspectionView())openScanSetup();
+  else startAiScan();
+});
 function renderScanLayout(): void {
   const running = Boolean(activeScan);
   const needsExclusionSetup = Boolean(isTauri() && exclusions && !exclusions.busy && !exclusions.ready);
   const expanded = settingsExpanded || needsExclusionSetup;
   const aiView=currentView==="ai" || currentView==="control";
   openMap.hidden = currentView !== "control" || !lastReport;
-  element("#quick-ai-scan").textContent = currentView==="ai"?"Scan all AI tools":"Scan AI data";
+  element("#quick-ai-scan").textContent = isInspectionView()?inspectionCopy.chooseScope:currentView==="ai"?"Scan all AI tools":"Scan AI data";
   const alreadyScannedAll=lastReport?.scope==="ai" && !lastReport.aiToolId;
-  element("#quick-ai-scan").hidden = inArchive() || (aiView && (expanded || running || Boolean(lastReport && (currentView==="control" || alreadyScannedAll))));
+  element("#quick-ai-scan").hidden = inArchive() || (isInspectionView() && (expanded || running)) || (aiView && (expanded || running || Boolean(lastReport && (currentView==="control" || alreadyScannedAll))));
   scanPanel.hidden = !expanded && !running && !lastScanError;
   form.hidden = !expanded || running;
   scanPanel.classList.toggle("scan-running", running);
@@ -303,6 +310,10 @@ function navigate(view: ResultView, tool?: string): void {
   const changed = view !== currentView;
   const main=element("#main");
   const fromContent=main.contains(document.activeElement);
+  if(changed){
+    viewQueries.set(currentView,search.value);
+    search.value=viewQueries.get(view)??"";
+  }
   navigationRevision++; currentView = view;
   if(changed&&(view==="projects"||view==="largest"))void refreshProjects();
   if(tool)search.value="";
@@ -331,21 +342,22 @@ function renderCurrent(tool?: string): void {
       ? `This scan could not be saved and is only available while Roomit is open. Your previous saved scan was preserved. ${lastReport.persistenceError}` : "";
   }
   const showArchive=inArchive();
-  sizeForm.hidden=currentView!=="largest"||showArchive;
+  sizeForm.hidden=currentView!=="largest"||showArchive||!lastReport;
   largeNav.hidden=currentView!=="largest";
   for(const tab of largeNav.querySelectorAll("button"))tab.setAttribute("aria-pressed",String(tab.dataset.largeMode===largeMode));
   archive!.panel.hidden=!showArchive;
   results.hidden=showArchive;
-  resultsHeader.hidden=showArchive || (currentView==="ai" && !grouped?.ai.length);
+  resultsHeader.hidden=showArchive || (currentView==="ai" && !grouped?.ai.length) || (isInspectionView() && currentView!=="projects" && !lastReport);
   if(showArchive)archive!.open();
   for (const tab of viewButtons) tab.setAttribute("aria-pressed", String(tab.dataset.view === currentView));
   search.disabled = !lastReport && currentView!=="projects";
-  search.placeholder=currentView==="details"?"Filter locations or protected groups…":"Search tools or folders…";
+  search.placeholder=currentView==="projects"?projectCopy.search:currentView==="overview"||currentView==="largest"||currentView==="details"?inspectionCopy.search[currentView]:"Search tools or folders…";
+  search.labels![0].textContent=search.placeholder;
   element("#reveal-hint").hidden = showArchive || !lastReport || currentView==="ai";
   element("#reveal-hint").textContent = `Focus an item and press ${revealShortcut} to reveal its location.`;
   const page = workspacePages[currentView];
   element("#page-title").textContent = page.title;
-  shell.setTitle(currentView === "control" ? "AI control center" : page.title);
+  shell.setTitle(page.title);
   const description = element("#page-description");
   description.textContent = showArchive ? archiveCopy.intro : page.description;
   description.hidden = !description.textContent;
@@ -359,14 +371,14 @@ function renderCurrent(tool?: string): void {
   if(showArchive){
     results.replaceChildren();caption.textContent=archiveCopy.intro;return;
   }
+  const expandedProjects=new Set(Array.from(results.querySelectorAll<HTMLDetailsElement>("details[data-project-row][open]"),row=>row.dataset.projectRow));
+  const focusedProject=document.activeElement?.matches("details[data-project-row] > summary")
+    ? document.activeElement.parentElement?.dataset.projectRow : undefined;
   if (lastReport && grouped) {
     results.replaceChildren(renderResults(lastReport, grouped, currentView, search.value, navigate, minimumBytes, groupSort, discovery.projects, tool));
-    caption.textContent = currentView === "largest" ? "Filter files and folders by size. No rescan needed."
-      : currentView==="details"?"Measured items and locations in the latest scan."
-      : currentView === "ai" ? ""
-      : `Listed: ${formatCount(grouped.projects.length)} project groups · ${formatCount(grouped.ai.length)} AI tools`;
+    caption.textContent = "";
   } else if(currentView==="projects"){
-    results.replaceChildren();caption.textContent="Project folders used by AI tools and editors on this device.";
+    results.replaceChildren();caption.textContent="";
   } else if(currentView==="ai") {
     results.replaceChildren(renderStorageMap(null));
     caption.textContent="Scan AI data to measure tools and folders.";
@@ -376,22 +388,10 @@ function renderCurrent(tool?: string): void {
     const title = document.createElement("h3"); title.textContent = activeScan ? "Preparing results…" : "No scans yet";
     const message = document.createElement("p"); message.textContent = activeScan
       ? "Measuring file sizes and grouping projects and tools. Follow progress above and cancel at any time."
-      : currentView==="details"?"Run a scan to see measured space, inspected locations and skipped items.":"Explore accumulated dependencies, AI models, and large folders in one view. Choose a scope above to begin.";
+      : currentView==="details"||currentView==="largest"?inspectionCopy.empty[currentView]:inspectionCopy.empty.overview;
     intro.append(title, message); empty.append(intro);
-    const features = document.createElement("div"); features.className = "empty-features";
-    for (const [symbol, label, heading, description] of [
-      ["project", "DEVELOPMENT", "Projects, together", "Dependencies and build outputs are grouped by project."],
-      ["ai", "ARTIFICIAL INTELLIGENCE", "Know your tools", "Models, settings, and user data are grouped by AI tool."],
-      ["disk", "STORAGE", "See the big picture", "Explore large folders alongside their subfolder sizes."],
-    ]) {
-      const feature = document.createElement("div"); feature.className = "empty-feature";
-      const tag = document.createElement("small"); tag.textContent = label;
-      const headingNode = document.createElement("h4"); headingNode.textContent = heading;
-      const copy = document.createElement("p"); copy.textContent = description;
-      feature.append(icon(symbol as IconName, "ui-icon feature-icon"), tag, headingNode, copy); features.append(feature);
-    }
-    if(currentView!=="details")empty.append(features); results.replaceChildren(empty);
-    caption.textContent = activeScan ? "Inspecting files. Results will appear here." : "Your summary will appear here when the scan finishes.";
+    results.replaceChildren(empty);
+    caption.textContent = "";
   }
   if(currentView==="ai"){
     const info=document.createElement("details");
@@ -406,25 +406,40 @@ function renderCurrent(tool?: string): void {
   if(currentView==="projects"){
     const panel=document.createElement("section");panel.className="panel workspace-projects";
     const header=document.createElement("div");header.className="panel-heading";
-    const title=document.createElement("h3");title.textContent="Workspace activity";
-    const reload=document.createElement("button");reload.type="button";reload.className="secondary";reload.textContent=discovering?"Checking…":"Refresh activity";reload.disabled=discovering||!isTauri();
+    const title=document.createElement("h2");title.textContent=projectCopy.workspaces;
+    const reload=document.createElement("button");reload.type="button";reload.className="secondary";reload.textContent=discovering?projectCopy.checking:projectCopy.refresh;reload.disabled=discovering||!isTauri();
     reload.onclick=()=>{void refreshProjects();renderCurrent();};header.append(title,reload);panel.append(header);
     const query=search.value.trim().toLowerCase();
     const visible=discovery.projects.filter(p=>[p.path,...p.running,...p.recent].some(s=>s.toLowerCase().includes(query)));
-    for(const p of visible){
-      const row=document.createElement("article");row.className="workspace-project";row.dataset.revealOwner="";row.tabIndex=0;
-      const title=document.createElement("strong");title.textContent=pathName(p.path);
-      const info=document.createElement("span");info.className="project-activity";
-      info.textContent=p.running.length?"Open in "+p.running.join(", "):"Recent · "+p.recent.join(", ");
-      const path=document.createElement("small");path.textContent=p.path;path.className="report-path";
-      row.append(title,info,path);
-      if(p.lastUsed){const last=document.createElement("small");last.textContent="Last session · "+new Date(p.lastUsed*1000).toLocaleString();row.append(last);}
-      row.append(revealActions([p.path]));panel.append(row);
+    if(!discovering&&!projectError&&visible.length){
+      const counts=document.createElement("p");counts.className="hint";
+      counts.textContent=projectCopy.workspaceCounts(visible.length,visible.filter(project=>project.running.length>0).length);
+      panel.append(counts);
     }
-    const hint=document.createElement("p");hint.className="hint";
-    hint.textContent=[projectError,...discovery.warnings,discovering?"Checking local workspaces…":!visible.length?"No matching open or recent workspaces.":"",
-      "Open projects use process working folders. Recent activity covers the last seven days of Codex and OpenCode sessions."].filter(Boolean).join(" ");
-    panel.append(hint);results.prepend(panel);
+    for(const p of visible){
+      const row=document.createElement("article");row.className="workspace-project";
+      const details=document.createElement("details");details.dataset.revealOwner="";details.dataset.projectRow="workspace:"+p.path;
+      const summary=document.createElement("summary");
+      const title=document.createElement("strong");title.textContent=pathName(p.path);
+      const info=document.createElement("span");info.className="workspace-state";
+      info.textContent=p.running.length?projectCopy.openIn(p.running):projectCopy.recentIn(p.recent);
+      const path=document.createElement("small");path.textContent=p.path;path.className="report-path";
+      summary.append(title,info);details.append(summary,path);
+      if(p.lastUsed){const last=document.createElement("small");last.textContent=projectCopy.lastSession(new Date(p.lastUsed*1000).toLocaleString());details.append(last);}
+      const actions = revealActions([p.path]);
+      actions.append(dependencyButton(p.path));
+      details.append(actions);row.append(details);panel.append(row);
+    }
+    const message=[projectError,...discovery.warnings,!discovering&&!visible.length?projectCopy.noWorkspaces:""].filter(Boolean).join(" ");
+    if(message){const hint=document.createElement("p");hint.className="hint";hint.textContent=message;panel.append(hint);}
+    const help=document.createElement("details");help.className="project-help";
+    const helpTitle=document.createElement("summary");helpTitle.textContent=projectCopy.workspaceHelp;
+    const evidence=document.createElement("p");evidence.textContent=projectCopy.workspaceEvidence;
+    help.append(helpTitle,evidence);panel.append(help);results.prepend(panel);results.append(dependencyPanel);
+    for(const row of results.querySelectorAll<HTMLDetailsElement>("details[data-project-row]")){
+      row.open=expandedProjects.has(row.dataset.projectRow);
+      if(focusedProject===row.dataset.projectRow)row.querySelector("summary")?.focus({preventScroll:true});
+    }
   }
 }
 setInterval(() => {
@@ -433,7 +448,7 @@ setInterval(() => {
   element("#scan-elapsed").textContent = `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`;
 }, 1000);
 function clearReport(): void {
-  lastReport = null; grouped = null; search.value = ""; renderCurrent();
+  lastReport = null; grouped = null; viewQueries.clear(); search.value = ""; renderCurrent();
 }
 function showReport(report: InspectionReport, restored = false): void {
   report = {...report,

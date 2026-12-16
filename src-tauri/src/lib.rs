@@ -11,6 +11,9 @@ mod gpu;
 mod updates;
 mod development;
 mod project_git;
+mod dependency_inventory;
+mod dependency_projects;
+mod dependency_advisories;
 mod workspaces;
 mod storage;
 mod growth;
@@ -286,6 +289,34 @@ async fn map_children(index_id: String, path: String, indexes: tauri::State<'_, 
     let index = indexes.get(&index_id)?;
     tauri::async_runtime::spawn_blocking(move || index.map_children(&path)).await.map_err(|e| e.to_string())?
 }
+fn dependency_folder(path: &std::path::Path, store: &exclusions::ExclusionStore) -> Result<(PathBuf, roomit_core::Exclusions), String> {
+    let mut paths: Vec<_> = store.paths()?.into_iter().map(PathBuf::from).collect();
+    paths.extend(exclusions::automatic_paths().0);
+    let policy = roomit_core::Exclusions::new(&paths, cfg!(target_os = "macos"));
+    let root = workspaces::local_path(path, &policy).filter(|p| p.is_dir())
+        .ok_or("Choose an accessible local project folder outside your scan exclusions.")?;
+    Ok((root, policy))
+}
+
+#[tauri::command]
+async fn find_dependency_projects(path: PathBuf, store: tauri::State<'_, exclusions::ExclusionStore>) -> Result<dependency_projects::Projects, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, policy) = dependency_folder(&path, &store)?;
+        dependency_projects::find(&root, &policy)
+    }).await.map_err(|e| format!("Project search failed: {e}"))?
+}
+
+#[tauri::command]
+async fn check_project_dependencies(path: PathBuf, store: tauri::State<'_, exclusions::ExclusionStore>) -> Result<dependency_advisories::Report, String> {
+    let store = store.inner().clone();
+    let inventory = tauri::async_runtime::spawn_blocking(move || {
+        let (root, _) = dependency_folder(&path, &store)?;
+        dependency_inventory::inventory(&root)
+    }).await.map_err(|e| format!("Dependency inventory failed: {e}"))??;
+    dependency_advisories::check(inventory).await
+}
+
 #[tauri::command]
 async fn discover_projects(store: tauri::State<'_, exclusions::ExclusionStore>) -> Result<workspaces::Discovery,String> {
     let store = store.inner().clone();
@@ -345,7 +376,7 @@ pub fn run() {
             app.manage(saved_scan::SavedScanStore::new(app.path().app_local_data_dir()?.join("last-scan")));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![verify_models, cancel_verification, inspect_workspace, cancel_scan, computer_scan_roots, local_disks, reveal_path, query_size_entries, cancel_size_query, get_exclusions, change_exclusions, load_last_scan, watch_status, discover_projects, discover_ai_tools, resource_snapshot, map_children, archive::personal_folders, archive::scan_archive, archive::archive_page, updates::check_for_update, updates::install_release, updates::download_latest_portable])
+        .invoke_handler(tauri::generate_handler![verify_models, cancel_verification, inspect_workspace, cancel_scan, computer_scan_roots, local_disks, reveal_path, query_size_entries, cancel_size_query, get_exclusions, change_exclusions, load_last_scan, watch_status, discover_projects, find_dependency_projects, check_project_dependencies, dependency_advisories::open_dependency_source, discover_ai_tools, resource_snapshot, map_children, archive::personal_folders, archive::scan_archive, archive::archive_page, updates::check_for_update, updates::install_release, updates::download_latest_portable])
         .run(tauri::generate_context!())
         .expect("Roomit could not start");
 }
