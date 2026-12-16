@@ -4,9 +4,9 @@ Roomit shows how much disk space Claude Code, Codex and other AI tools use in ea
 
 **Download 0.4.11** · [Windows installer][installer] · [Windows portable EXE][portable] · [Apple Silicon DMG (test)][dmg]
 
-[![Roomit in 24 seconds. Discover installed tools, see which are running, find a large folder and review a package warning. Open the full video.](docs/media/roomit-tour.gif)](docs/media/roomit-tour.mp4?raw=true)
+[![Roomit checks for 20 AI tools across desktop apps, CLIs, editors and local model runners. See live usage, trace 8 GB to Codex sessions and review package warnings.](docs/media/roomit-tour.gif)](docs/media/roomit-tour.mp4?raw=true)
 
-[**Watch the full video**](docs/media/roomit-tour.mp4?raw=true) · 24 seconds, silent · Sample data in 0.4.10. The screenshots below show 0.4.11.
+[**Watch the full video**](docs/media/roomit-tour.mp4?raw=true) · 37 seconds · Silent · Roomit 0.4.11 with sample data
 
 Roomit is free and [open source](LICENSE). No account or AI API key required.
 
