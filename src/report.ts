@@ -43,10 +43,43 @@ export interface RootReport {
   sizeComplete: boolean;
   error: string | null;
 }
+export type SessionOwner = {kind:"project"; project:string} | {kind:"shared"|"unmatched"|"reclassified"};
+export interface SessionGroup {
+  tool?:string;
+  page: number;
+  families: number;
+  owner: SessionOwner;
+  bytes: string;
+  delta: string;
+  count: number;
+  largestPath: string | null;
+}
+export interface SessionFamily {
+  thread: string | null;
+  parentMeasured: boolean;
+  descendants: number;
+  count: number;
+  bytes: string;
+  delta: string | null;
+  largestPath: string;
+}
+export interface SessionInsights {
+  opencodeUnavailable?:boolean;
+  previousMs:number|null;
+  metadataMissing:boolean;
+  incomplete:boolean;
+  reclassified:number;
+  aliases:number;
+  files:number;
+  bytes:string;
+  added:string;
+  removed:string;
+  groups:SessionGroup[];
+}
 export interface InspectionReport {
   modelGroups?: {bytes:string;paths:string[]}[] | null;
   skippedModels?: number;
-  growth?: {previousMs:number|null; note:string; changes:{ label:string; location:string; delta:string }[]} | null;
+  growth?: {previousMs:number|null; netBytes?:string|null; sessions?:SessionInsights|null; note:string; changes:{ label:string; location:string; delta:string }[]} | null;
   breakdown?: Record<string, import("./storage-insights").ToolStorage>;
   root: string;
   scope: "recursive" | "computer" | "disk" | "ai";

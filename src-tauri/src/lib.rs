@@ -7,9 +7,11 @@ mod watch;
 mod ai;
 mod inventory;
 mod monitor;
+mod docker;
 mod gpu;
 mod updates;
 mod development;
+mod ide;
 mod project_git;
 mod dependency_inventory;
 mod dependency_projects;
@@ -17,6 +19,7 @@ mod dependency_advisories;
 mod workspaces;
 mod storage;
 mod growth;
+mod sessions;
 mod models;
 mod archive;
 #[derive(Default)]
@@ -110,11 +113,14 @@ async fn inspect_workspace(
         let _lease = lease; // Releases registry even on scan errors or worker panic.
         // Keep the previous snapshot available until the replacement succeeds.
         let mut writer = size_index::IndexWriter::new_in(&saved.directory).map_err(|e| format!("Could not create result directory: {e}"))?;
+        writer.track_sessions = mode == "ai" && ai_tool_id.as_deref()
+            .is_none_or(|id| matches!(id,"codex"|"claude-code"|"gemini"));
         let roots = if mode == "ai" { ai::roots(ai_tool_id.as_deref())? } else if mode == "folder" { vec![PathBuf::from(&root)] } else {
             let roots = computer::computer_roots()?;
             if mode == "disk" { vec![computer::selected_root(&root, &roots)?] } else { roots }
         };
         let scope_key = growth::scope(&mode, ai_tool_id.as_deref(), &roots, &excluded_paths);
+        let mut ai_root_owners = if mode == "ai" { ai::root_owners(ai_tool_id.as_deref()) } else { Default::default() };
         excluded_paths.extend(writer.directories_to_exclude());
         let watch_policy = watch::WatchPolicy { excluded_paths: excluded_paths.clone(), app_bundles: cfg!(target_os = "macos"), system_attributes: cfg!(windows) };
         // Arm before traversal: a mutation during a scan can already invalidate
@@ -157,10 +163,6 @@ async fn inspect_workspace(
             project_git.insert(project.path.clone(), project_git::inspect(std::path::Path::new(&project.path), &policy, &_lease.cancel));
         }
         if _lease.cancel.load(Ordering::Relaxed) { report.status = roomit_core::ScanStatus::Cancelled; }
-        let _ = on_progress.send(roomit_core::ScanProgress {
-            current_path: String::new(), stats: report.stats.clone(), finished: true,
-            root_index: roots.len(), root_count: roots.len(),
-        });
         let id = _lease.id.clone();
         let category_roots=std::mem::take(&mut writer.category_roots);
         for (path, tool) in &category_roots {
@@ -177,13 +179,34 @@ async fn inspect_workspace(
         let skipped_models = writer.skipped_models;
         let mut snapshot = writer.finish(id.clone())?;
         let model_groups = Some(models::groups(&snapshot).map_err(|e|e.to_string())?);
-        let mut ai_root_owners = if mode == "ai" { ai::root_owners(ai_tool_id.as_deref()) } else { Default::default() };
         ai_root_owners.retain(|path, _| report.roots.iter().any(|root| std::path::Path::new(&root.path) == path));
         let mut report = DesktopReport { ai_root_owners, model_groups, skipped_models, growth: None, breakdown, report, size_index_id: id, scanned_at_ms, scan_duration_ms: None, persistence_error: None, watch_policy: Some(watch_policy), ai_tool_id, project_git };
-        report.growth = Some(growth::compare(&saved, &snapshot, &report, &scope_key).unwrap_or_else(|error|
+        if _lease.cancel.load(Ordering::Relaxed) { report.report.status = roomit_core::ScanStatus::Cancelled; }
+        let analysis = (report.report.status == roomit_core::ScanStatus::Completed)
+            .then(|| sessions::Analysis {policy: &policy, cancel: _lease.cancel.clone()});
+        if mode=="ai" && analysis.is_some() {
+            let _ = on_progress.send(roomit_core::ScanProgress {
+                current_path: String::new(), stats: report.report.stats.clone(), finished: false,
+                root_index: roots.len(), root_count: roots.len(),
+            });
+        }
+        let comparison = growth::compare(&saved, &snapshot, &report, &scope_key, analysis);
+        // Never publish a half-written reference if cancellation interrupted a sort
+        // or history migration. The previous generation remains available.
+        if _lease.cancel.load(Ordering::Relaxed) && report.report.status == roomit_core::ScanStatus::Completed {
+            return Err("Scan cancelled during analysis. Previous results preserved.".into());
+        }
+        let _ = on_progress.send(roomit_core::ScanProgress {
+            current_path: String::new(), stats: report.report.stats.clone(), finished: true,
+            root_index: roots.len(), root_count: roots.len(),
+        });
+        let comparison_failed = comparison.is_err();
+        report.growth = Some(comparison.unwrap_or_else(|error|
             growth::Growth { note:format!("Comparison unavailable: {error}"), ..Default::default() }));
         report.scan_duration_ms = Some(scan_started.elapsed().as_millis() as u64);
-        if let Err(error) = saved.save(&mut snapshot, &report) { report.persistence_error = Some(error); }
+        if comparison_failed {
+            report.persistence_error = Some("Could not compare scans. Previous saved results preserved.".into());
+        } else if let Err(error) = saved.save(&mut snapshot, &report) { report.persistence_error = Some(error); }
         indexes.publish(snapshot)?;
         if mode == "ai" { monitoring.storage_index = Some(indexes.get(&report.size_index_id)?); }
         watches.publish(monitoring)?;
@@ -318,13 +341,14 @@ async fn check_project_dependencies(path: PathBuf, store: tauri::State<'_, exclu
 }
 
 #[tauri::command]
-async fn discover_projects(store: tauri::State<'_, exclusions::ExclusionStore>) -> Result<workspaces::Discovery,String> {
+async fn discover_projects(store: tauri::State<'_, exclusions::ExclusionStore>, include_session_files: Option<bool>) -> Result<workspaces::Discovery,String> {
     let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut paths: Vec<_> = store.paths()?.into_iter().map(PathBuf::from).collect();
         paths.extend(exclusions::automatic_paths().0);
         let home = computer::user_home().ok_or("Home folder unavailable")?;
-        Ok(workspaces::discover(roomit_core::Exclusions::new(&paths,cfg!(target_os="macos")), &home))
+        Ok(workspaces::discover(roomit_core::Exclusions::new(&paths,cfg!(target_os="macos")), &home,
+            include_session_files.unwrap_or(false)))
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
@@ -376,7 +400,8 @@ pub fn run() {
             app.manage(saved_scan::SavedScanStore::new(app.path().app_local_data_dir()?.join("last-scan")));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![verify_models, cancel_verification, inspect_workspace, cancel_scan, computer_scan_roots, local_disks, reveal_path, query_size_entries, cancel_size_query, get_exclusions, change_exclusions, load_last_scan, watch_status, discover_projects, find_dependency_projects, check_project_dependencies, dependency_advisories::open_dependency_source, discover_ai_tools, resource_snapshot, map_children, archive::personal_folders, archive::scan_archive, archive::archive_page, updates::check_for_update, updates::install_release, updates::download_latest_portable])
+        .invoke_handler(tauri::generate_handler![ide::ide_storage, docker::docker_stats, docker::docker_storage, docker::docker_inventory,
+            sessions::family::session_families, verify_models, cancel_verification, inspect_workspace, cancel_scan, computer_scan_roots, local_disks, reveal_path, query_size_entries, cancel_size_query, get_exclusions, change_exclusions, load_last_scan, watch_status, discover_projects, find_dependency_projects, check_project_dependencies, dependency_advisories::open_dependency_source, discover_ai_tools, resource_snapshot, map_children, archive::personal_folders, archive::scan_archive, archive::archive_page, updates::check_for_update, updates::install_release, updates::download_latest_portable])
         .run(tauri::generate_context!())
         .expect("Roomit could not start");
 }

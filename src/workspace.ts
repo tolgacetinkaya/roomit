@@ -23,6 +23,11 @@ import { revealActions } from "./reveal";
 import { categoryPanel } from "./storage-insights";
 import {groupProcesses,processScope} from "./process-groups";
 import {createProcessTable} from "./process-table";
+import {dockerPanel} from "./docker-panel";
+import {idePanel} from "./ide-panel";
+import {ideCopy} from "./locales/en-ide";
+import {icon} from "./icons";
+import {dockerCopy} from "./locales/en-docker";
 import type {ProcessTableState} from "./process-table";
 export type WorkspaceView="control"|"tools"|"activity";
 interface InstalledTool {id:string;name:string;kind:string;installations:string[];dataPaths:string[];evidence:string[];sharesCodexStorage?:boolean}
@@ -31,7 +36,7 @@ interface Snapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;
 const el=(tag:string,text="",cls=""):HTMLElement=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 const percent=(n:number|null)=>n===null?"Measuring…":`${n.toLocaleString("en-US",{maximumFractionDigits:1})}%`;
 const rate=(n:number|null)=>n===null?"Measuring…":`${formatBytes(Math.max(0,Math.round(n)).toString())}/s`;
-export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tools"|"activity",tool?:string)=>void,scanTool?:(id:string)=>void,scanBlocked:()=>boolean=()=>false):{show:(view:string,report:InspectionReport|null,groups:GroupedReport|null)=>void;coverage:()=>HTMLElement}{
+export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tools"|"activity",tool?:string)=>void,scanTool?:(id:string)=>void,scanBlocked:()=>boolean=()=>false,setEditorBusy:(busy:boolean)=>void=()=>{}):{show:(view:string,report:InspectionReport|null,groups:GroupedReport|null)=>void;coverage:()=>HTMLElement}{
   let current:string="",report:InspectionReport|null=null,groups:GroupedReport|null=null;
   let inventory:Inventory|null=null,snapshot:Snapshot|null=null,inventoryError="",monitorError="",inventoryBusy=false,monitorBusy=false,paused=false;
   let networkName="",processQuery="",processSort:ProcessSort="memory",timer:ReturnType<typeof setTimeout>|undefined;
@@ -75,7 +80,12 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   }
   try{displayMode=memoryMode(localStorage.getItem("roomit-ram-display"));}catch{}
   let metrics:HTMLElement|null=null,toolsList:HTMLElement|null=null,processes:HTMLElement|null=null,sampleLabel:HTMLElement|null=null;
-  const visible=()=>["control","tools","activity"].includes(current)&&!document.hidden;
+  const docker=dockerPanel();
+  const editors=idePanel(scanBlocked,setEditorBusy);
+  let resourceView:"apps"|"docker"|"editors"="apps";
+  const showingDocker=()=>current==="activity"&&resourceView==="docker";
+  const syncDocker=()=>docker.update(showingDocker()&&!document.hidden,paused);
+  const visible=()=>["control","tools","activity"].includes(current)&&!document.hidden&&!showingDocker();
   async function discover():Promise<void>{
     if(inventoryBusy)return;inventoryBusy=true;inventoryError="";renderTools();
     try{inventory=await invoke<Inventory>("discover_ai_tools");document.querySelector("#installed-count")!.textContent=String(inventory.tools.length);}
@@ -94,7 +104,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       updateLive();}
     catch(e){if(visible()&&!paused&&generation===samplingGeneration){interruptSampling();monitorError=String(e);history=recordUsage(history,{at:Date.now(),cpu:null,ram:null,gpu:null,gpuPartial:false,breakBefore:true});updateLive();}}finally{monitorBusy=false;if(visible()&&!paused)timer=setTimeout(()=>void poll(),2000);}
   }
-  document.addEventListener("visibilitychange",()=>{clearTimeout(timer);if(!visible())interruptSampling();else {updateLive();void poll();}});
+  document.addEventListener("visibilitychange",()=>{syncDocker();clearTimeout(timer);if(!visible())interruptSampling();else {updateLive();void poll();}});
   let resizeFrame=0;window.addEventListener("resize",()=>{cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>updateLive());});
   function redrawCharts():void {
     if (!metrics) return;
@@ -109,6 +119,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     redrawCharts();
     updateNetwork();
     const state=toolState();
+    if(current==="activity"&&resourceView==="editors")editors.update(snapshot,displayMode,monitorError,paused,pendingBreak);
     if(sampleLabel)sampleLabel.textContent=state==="live"&&snapshot?`Latest sample ${new Date(snapshot.sampledAtMs).toLocaleTimeString("en-US")} · Every 2 seconds`:state==="unavailable"?`Measurement unavailable: ${monitorError}`:state==="paused"?"Live monitoring paused.":"Collecting first sample…";
     for(const card of container.querySelectorAll<HTMLElement>("[data-tool-usage]")){
       const id=card.dataset.toolUsage!, usage=toolUsage(snapshot?.processes||[],id);
@@ -250,6 +261,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     return monitorError?`GPU unavailable: no live measurement. ${monitorError}`:`GPU · ${(snapshot?.gpuStatus||"Waiting for measurement").replace(/\.+$/,"")}. GPU usage is measured on this device, not on cloud model servers. Missing values do not mean zero. Partial percentages are measured lower bounds.`;
   }
   function render():void{
+    syncDocker();
     memoryCards.clear();
     container.replaceChildren();metrics=null;toolsList=null;processes=null;sampleLabel=null;processTable=null;processGpuNote=null;networkSelect=null;networkReading=null;networkStatus=null;
     container.classList.toggle("control-workspace",current==="control");
@@ -282,7 +294,33 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     for(const [value,text]of [["capacity","GiB / MiB"],["percent","Percent"],["both","Capacity + percent"]])mode.add(new Option(text,value));mode.value=displayMode;
     mode.title="RAM display for cards, tools, and processes. Percentages use the system total. Your preference is saved on this device.";
     mode.onchange=()=>{displayMode=memoryMode(mode.value);try{localStorage.setItem("roomit-ram-display",displayMode);}catch{}updateLive();};label.append(mode);controls.append(label);
-    const pause=document.createElement("button");pause.type="button";pause.className="text-button";pause.textContent=paused?"Resume monitoring":"Pause monitoring";pause.disabled=!isTauri();pause.onclick=()=>{paused=!paused;interruptSampling();pause.textContent=paused?"Resume monitoring":"Pause monitoring";clearTimeout(timer);updateLive();if(!paused)void poll();};controls.append(pause);liveHeader.append(controls);
+    const pause=document.createElement("button");pause.type="button";pause.className="text-button";pause.textContent=paused?"Resume monitoring":"Pause monitoring";pause.disabled=!isTauri();pause.onclick=()=>{paused=!paused;interruptSampling();syncDocker();pause.textContent=paused?"Resume monitoring":"Pause monitoring";clearTimeout(timer);updateLive();if(!paused)void poll();};controls.append(pause);liveHeader.append(controls);
+    if(current==="activity"){
+      const views=el("div","","view-switch docker-switch");
+      views.setAttribute("role","group");views.setAttribute("aria-label",dockerCopy.views);
+      for(const [view,text] of [["apps",dockerCopy.apps],["docker",dockerCopy.docker],["editors",ideCopy.tab]] as const){
+        const tab=document.createElement("button");tab.type="button";tab.className="secondary";
+        tab.setAttribute("aria-pressed",String(resourceView===view));
+        tab.append(view==="docker"?toolLogo("docker",16):icon(view==="apps"?"overview":"project"));
+        tab.append(text);
+        tab.onclick=()=>{
+          if(resourceView===view)return;
+          if(resourceView==="docker"||view==="docker")interruptSampling();
+          resourceView=view;clearTimeout(timer);render();
+          container.querySelector<HTMLButtonElement>('.docker-switch [aria-pressed="true"]')?.focus();
+          if(visible())void poll();
+        };
+        views.append(tab);
+      }
+      liveHeader.prepend(views);
+      if(resourceView==="editors"){
+        container.append(liveHeader,editors.element);updateLive();return;
+      }
+      if(showingDocker()){
+        label.remove();sampleLabel.remove();sampleLabel=null;
+        container.append(liveHeader,docker.element);return;
+      }
+    }
     container.append(liveHeader);
     if(current!=="tools"){metrics=el("div","","resource-grid");container.append(metrics);}
     if(current==="activity"){

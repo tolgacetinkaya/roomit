@@ -11,6 +11,7 @@ pub(crate) struct Workspace {
     path: PathBuf,
     running: BTreeSet<String>,
     recent: BTreeSet<String>,
+    #[serde(skip_serializing_if="BTreeSet::is_empty")]
     session_files: BTreeSet<PathBuf>,
     last_used: Option<i64>,
 }
@@ -31,11 +32,12 @@ pub(crate) fn local_path(path: &Path, policy: &Exclusions) -> Option<PathBuf> {
     if !policy.contains(&resolved) && !resolved.to_string_lossy().starts_with(r"\\") && resolved.parent().is_some() { Some(resolved) } else { None }
 }
 
-fn project_folder(path: &Path, policy: &Exclusions, from_session: bool) -> Option<PathBuf> {
+pub(crate) fn project_folder(path: &Path, policy: &Exclusions, from_session: bool) -> Option<PathBuf> {
     let folder = local_path(path, policy)?;
     if !folder.is_dir() { return None; }
     for parent in folder.ancestors().filter(|p| p.parent().is_some()) {
-        if [".git","package.json","Cargo.toml","pyproject.toml","go.mod","pom.xml","build.gradle","build.gradle.kts"]
+        if [".git","package.json","Cargo.toml","pyproject.toml","go.mod","pom.xml","build.gradle","build.gradle.kts",
+            "settings.gradle","settings.gradle.kts","Package.swift"]
             .iter().map(|m| parent.join(m)).any(|p| !policy.contains(&p) && p.exists()) {
             return Some(parent.into());
         }
@@ -52,6 +54,7 @@ fn recent_projects(database: &Path, sql: &str, since: i64) -> rusqlite::Result<V
 }
 
 const CODEX: &str = "SELECT cwd, updated_at, rollout_path FROM threads WHERE archived=0 AND updated_at>=?1";
+const CODEX_PROJECTS: &str = "SELECT cwd, MAX(updated_at), NULL FROM threads WHERE archived=0 AND updated_at>=?1 GROUP BY cwd";
 const OPENCODE: &str = "SELECT directory, max(time_updated)/1000 AS last_used, NULL FROM session WHERE time_updated>=?1*1000 GROUP BY directory ORDER BY last_used DESC";
 
 #[derive(serde::Deserialize)]
@@ -92,7 +95,7 @@ fn claude_recent(root: &Path, policy: &Exclusions, since: i64, now: i64) -> BTre
     recent
 }
 
-pub(crate) fn discover(policy: Exclusions, home: &Path) -> Discovery {
+pub(crate) fn discover(policy: Exclusions, home: &Path, include_session_files: bool) -> Discovery {
     let mut folders = BTreeMap::<PathBuf, Workspace>::new();
     let tools = inventory::catalog();
     let mut result = Discovery::default();
@@ -127,7 +130,9 @@ pub(crate) fn discover(policy: Exclusions, home: &Path) -> Discovery {
         }
     }
     for tool in tools.iter().filter(|t| matches!(t.id.as_str(), "codex"|"opencode")) {
-        let (filename, query) = if tool.id == "codex" { ("state_5.sqlite", CODEX) } else { ("opencode.db", OPENCODE) };
+        let (filename, query) = if tool.id == "codex" {
+            ("state_5.sqlite", if include_session_files { CODEX } else { CODEX_PROJECTS })
+        } else { ("opencode.db", OPENCODE) };
         let databases: BTreeSet<_> = inventory::data_candidates(tool,home).iter()
             .filter_map(|root| local_path(&root.join(filename), &policy)).collect();
         for db in databases {
@@ -196,6 +201,8 @@ mod tests {
         db.execute_batch("CREATE TABLE threads(cwd,updated_at,archived,rollout_path); INSERT INTO threads VALUES ('old',1,0,NULL),('active',20,0,'session.jsonl'),('archived',22,1,NULL);
             CREATE TABLE session(directory,time_updated); INSERT INTO session VALUES ('active',20000),('old',1000);").unwrap();
         assert_eq!(recent_projects(&file,CODEX,5).unwrap(),vec![("active".into(),20,Some("session.jsonl".into()))]);
+        db.execute("INSERT INTO threads VALUES('active',23,0,'another.jsonl')",[]).unwrap();
+        assert_eq!(recent_projects(&file,CODEX_PROJECTS,5).unwrap(),vec![("active".into(),23,None)]);
         assert_eq!(recent_projects(&file,OPENCODE,5).unwrap(),vec![("active".into(),20,None)]);
     }
 }

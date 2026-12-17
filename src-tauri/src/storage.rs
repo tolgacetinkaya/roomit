@@ -31,7 +31,7 @@ pub type Breakdown = BTreeMap<String, ToolStorage>;
 
 pub fn category_roots() -> Vec<(PathBuf, String)> {
     let Some(home) = crate::computer::user_home() else { return Vec::new() };
-    crate::inventory::catalog().iter().filter(|t| matches!(t.id.as_str(), "codex" | "claude-code"))
+    crate::inventory::catalog().iter().filter(|t| matches!(t.id.as_str(), "codex" | "claude-code" | "gemini"))
         .flat_map(|tool| crate::inventory::data_candidates(tool, &home).into_iter()
             .filter_map(|p| dunce::canonicalize(p).ok()).map(|p| (p, tool.id.clone())))
         .collect()
@@ -50,7 +50,7 @@ fn classify(tool: &str, relative: &Path) -> (&'static str, Option<PathBuf>) {
             }
         }
     }
-    if relative == Path::new("history.jsonl") || (tool == "codex" && matches!(first, "sessions" | "archived_sessions") && jsonl) { return ("chats", None); }
+    if relative == Path::new("history.jsonl") || (tool == "codex" && matches!(first, "sessions" | "archived_sessions") && (jsonl || file.ends_with(".jsonl.zst"))) { return ("chats", None); }
     if matches!(first, "log" | "logs" | "debug") || file.ends_with(".log")
         || (tool == "codex" && first == file && file.starts_with("logs_") && (file.ends_with(".sqlite") || file.ends_with(".sqlite-wal") || file.ends_with(".sqlite-shm"))) {
         return ("logs", None);
@@ -60,10 +60,29 @@ fn classify(tool: &str, relative: &Path) -> (&'static str, Option<PathBuf>) {
     ("other", None)
 }
 
-pub fn record(data: &mut Breakdown, roots: &[(PathBuf, String)], entry: &SizedEntry) {
+pub(crate) fn session_file(tool: &str, relative: &Path) -> bool {
+    let mut parts = relative.iter().filter_map(|p| p.to_str());
+    let Some(first) = parts.next() else {return false};
+    let Some(file) = relative.file_name().and_then(|p|p.to_str()) else {return false};
+    match tool {
+        "codex" => matches!(first,"sessions"|"archived_sessions") &&
+            (file.ends_with(".jsonl") || file.ends_with(".jsonl.zst")),
+        "claude-code" if first=="projects" && file.ends_with(".jsonl") =>
+            parts.next().is_some() && matches!((parts.next(),parts.next(),parts.next(),parts.next()),
+                (Some(_),None,None,None) | (Some(_),Some("subagents"),Some(_),None)),
+        "gemini" if first=="tmp" => parts.next().is_some() && parts.next()==Some("chats") &&
+            parts.next()==Some(file) && parts.next().is_none() && file.starts_with("session-") &&
+            (file.ends_with(".json") || file.ends_with(".jsonl")),
+        _ => false,
+    }
+}
+
+/// Capture session identities separately from category totals.
+pub fn record(data: &mut Breakdown, roots: &[(PathBuf, String)], entry: &SizedEntry) -> bool {
     let path = Path::new(&entry.path);
     for (root, tool) in roots {
         let Ok(relative) = path.strip_prefix(root) else { continue };
+        if tool=="gemini" {return entry.kind==EntryKind::File && session_file(tool,relative);}
         let info = data.entry(tool.clone()).or_default();
         if entry.kind != EntryKind::File {
             if relative.as_os_str().is_empty() && entry.size_complete {info.covered_roots.insert(root.clone());}
@@ -81,8 +100,9 @@ pub fn record(data: &mut Breakdown, roots: &[(PathBuf, String)], entry: &SizedEn
         if let Some(project) = project {
             info.projects.entry(root.join(project)).or_default().bytes += entry.logical_bytes;
         }
-        break;
+        return category == "chats" && session_file(tool,relative);
     }
+    false
 }
 
 #[cfg(test)]

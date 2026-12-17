@@ -91,3 +91,34 @@ view is visible. Pausing, leaving those views, hiding the window, a failed
 measurement, or a sample gap over six seconds restarts observation. Exiting
 the tool or crossing either threshold also restarts its timer. History stays
 in memory for the current session.
+
+## IDEs and editors
+
+Open **Live resources → IDEs & editors**. The upper table reuses the local
+sampler and expandable process groups from Apps. Recognized editors include
+Android Studio, Visual Studio Code, Xcode and other supported development tools.
+Docker has its own view. Expand an editor to inspect individual processes.
+Pause monitoring freezes sampling. Unavailable GPU readings remain unknown.
+
+Choose **Measure disk usage** to inspect known user folders, including those
+of closed editors. Expand a group to see paths and use **Show in folder**.
+
+| Group | Measured locations |
+| --- | --- |
+| Android Studio | Versioned configuration, plugins, system data and logs |
+| Visual Studio Code | Stable and Insiders extensions, selected caches, logs, workspace and global storage |
+| Xcode on macOS | DerivedData, Archives, iOS DeviceSupport, UserData and the app cache |
+| Shared development tools & builds | Default Android SDK, Gradle caches and distributions, detected Android project build and app/build directories |
+
+Project hints use an accessible working directory and a recognized project
+marker at measurement time. They cannot identify every open tab or assign
+CPU, RAM or shared caches to individual projects. A shared SDK or a folder
+left behind by an uninstalled editor can still appear. Custom data roots,
+application binaries and simulator device folders are outside this scan.
+
+The scan uses filesystem metadata, observes exclusions and skips links
+to other locations. Hard-linked files contribute to the first measured
+location only. Skipped or unreadable entries can reduce coverage. Sizes
+are logical bytes, not physical or reclaimable space. The result stays in
+memory and does not replace the saved file scan. Cancel keeps the previous
+snapshot. Use **Refresh disk usage** after folder or exclusion changes.

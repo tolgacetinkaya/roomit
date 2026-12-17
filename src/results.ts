@@ -7,6 +7,7 @@ import { icon } from "./icons";
 import { revealActions, revealShortcut } from "./reveal";
 import { renderSizeBrowser } from "./size-browser";
 import {storageCopy} from "./locales/en-storage";
+import {sessionPanel} from "./session-panel";
 import {coverageCopy} from "./locales/en-coverage";
 import {scanNotes} from "./scan-notes";
 import { renderStorageMap, storageSummary } from "./storage-map";
@@ -270,10 +271,15 @@ function scanCoverage(report: InspectionReport, query:string): HTMLElement {
 
 function growthPanel(report:InspectionReport):HTMLElement {
   const panel=node("section","","panel");
-  panel.append(node("h3","Changes since previous scan"));
+  panel.append(node("h3",storageCopy.changesHeading));
   const growth=report.growth;
   if(!growth){panel.append(node("p","Rescan to start tracking size changes.","hint"));return panel;}
-  if(growth.previousMs) panel.append(node("p",`Compared with ${new Date(growth.previousMs).toLocaleString()}. Folder totals can include the categories and projects listed below.`,"hint"));
+  if(growth.previousMs) panel.append(node("p",storageCopy.compared(new Date(growth.previousMs).toLocaleString()),"hint"));
+  if(growth.netBytes != null) {
+    const net = BigInt(growth.netBytes);
+    const sign = net > 0n ? "+" : net < 0n ? "−" : "";
+    panel.append(node("p",storageCopy.netChange(sign + formatBytes(String(net < 0n ? -net : net)))));
+  }
   if(growth.note)panel.append(node("p",growth.note,"hint"));
   if(growth.changes.length)panel.append(paged(growth.changes, change=>{
     const row=node("div","","member-row");
@@ -309,6 +315,10 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
       container.append(locations);
     }
   }
+  const sessions = report.growth?.sessions;
+  if (sessions && (sessions.incomplete || sessions.opencodeUnavailable || sessions.groups.length) && (view==="ai" || view==="projects")) {
+    container.append(sessionPanel(sessions, query, view==="projects",report.sizeIndexId));
+  }
   if(view==="overview"){
     const panel=node("section","","panel overview-profile");
     const total=node("div","","overview-total");
@@ -341,7 +351,9 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
   }
   const projects = sortGroups(filterGroups(grouped.projects, query), sort, view === "projects");
   const protectedGroups = filterGroups(grouped.protected, query);
-  if (view === "projects") container.append(projectResults(report, projects, workspaces, query));
+  if (view === "projects" && (grouped.projects.length || !sessions?.groups.length)) {
+    container.append(projectResults(report, projects, workspaces, query));
+  }
   if (view === "overview") {
     if(projects.length){
       container.append(section("Software projects", projects.length, projects.length > 6 ? () => navigate("projects") : undefined),

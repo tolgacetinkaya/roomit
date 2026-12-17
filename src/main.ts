@@ -96,13 +96,14 @@ let disks: LocalDisk[] = [];
 let diskRequest = 0;
 let exclusions: ReturnType<typeof installExclusions> | undefined;
 let archive:ReturnType<typeof installArchive>|undefined;
-const updates = installUpdates(() => Boolean(archive?.busy()) || Boolean(activeScan) || restoring || preparingRescan, updateControls);
+let editorBusy=false;
+const updates = installUpdates(() => editorBusy || Boolean(archive?.busy()) || Boolean(activeScan) || restoring || preparingRescan, updateControls);
 const scanMode = (): ScanMode => (modeInputs.find((radio) => radio.checked)?.value || "folder") as ScanMode;
 const target = () => scanTarget(scanMode(), input.value, diskSelect.value, disks, rootsLoading, aiToolSelect.value);
 
 function updateControls(): void {
   const native = isTauri();
-  const scanBusy = Boolean(archive?.busy()) || Boolean(activeScan) || pickingFolder || restoring || preparingRescan || updates.busy();
+  const scanBusy = editorBusy || Boolean(archive?.busy()) || Boolean(activeScan) || pickingFolder || restoring || preparingRescan || updates.busy();
   exclusions?.update(scanBusy);
   archive?.sync();
   const busy = scanBusy || Boolean(exclusions?.busy);
@@ -246,14 +247,19 @@ let projectError="";
 async function refreshProjects():Promise<void>{
   if(discovering||!isTauri())return;
   discovering=true;projectError="";
-  try{discovery=await invoke<ProjectDiscovery>("discover_projects");}
+  const includeSessionFiles=currentView==="largest";
+  try{discovery=await invoke<ProjectDiscovery>("discover_projects",{includeSessionFiles});}
   catch(error){projectError=String(error);discovery={projects:[],warnings:[]};}
-  finally{discovering=false;if(currentView==="projects"||currentView==="largest")renderCurrent();}
+  finally{
+    discovering=false;
+    if(currentView==="largest" && !includeSessionFiles) void refreshProjects();
+    else if(currentView==="projects"||currentView==="largest") renderCurrent();
+  }
 }
 let currentView: ResultView = "control";
 let largeMode:"all"|"archive"="all";
 const inArchive=()=>currentView==="largest" && largeMode==="archive";
-const archiveBlocked=()=>Boolean(activeScan)||pickingFolder||restoring||preparingRescan||updates.busy()||Boolean(exclusions?.busy)||!exclusions?.ready;
+const archiveBlocked=()=>editorBusy||Boolean(activeScan)||pickingFolder||restoring||preparingRescan||updates.busy()||Boolean(exclusions?.busy)||!exclusions?.ready;
 archive=installArchive(archiveBlocked,updateControls);
 const largeNav=document.createElement("div");largeNav.className="view-switch archive-nav";
 largeNav.setAttribute("role","group");largeNav.setAttribute("aria-label",archiveCopy.tabs);
@@ -263,7 +269,8 @@ for(const [value,label] of [["all",archiveCopy.all],["archive",archiveCopy.candi
 }
 resultsHeader.before(largeNav);sizeForm.after(archive.panel);
 const workspace = installWorkspace(element("#workspace-panel"), navigate, startAiScan,
-  () => !isTauri() || Boolean(archive?.busy()) || archiveBlocked());
+  () => !isTauri() || Boolean(archive?.busy()) || archiveBlocked(),
+  busy=>{editorBusy=busy;updateControls();});
 const shell = installShell(navigate, openScanSetup);
 let settingsExpanded = false;
 let restoredReport = false;
@@ -365,7 +372,9 @@ function renderCurrent(tool?: string): void {
   resultsTitle.textContent = currentView === "overview" ? "Scan summary" : currentView === "ai" ? "Your AI storage" : currentView === "details" ? "Scan coverage" : page.title;
   resultsTitle.hidden = currentView === "ai" || resultsTitle.textContent === page.title;
   element("#result-sort-label").hidden = currentView !== "ai" && currentView !== "projects";
-  const projectCount=new Set([...discovery.projects.map(p=>pathKey(p.path)),...(grouped?.projects??[]).map(p=>pathKey(p.location))]).size;
+  const sessionProjects=lastReport?.growth?.sessions?.groups.flatMap(g=>
+    g.owner.kind==="project" ? [pathKey(g.owner.project)] : []) ?? [];
+  const projectCount=new Set([...discovery.projects.map(p=>pathKey(p.path)),...(grouped?.projects??[]).map(p=>pathKey(p.location)),...sessionProjects]).size;
   element("#project-count").textContent = grouped||projectCount ? formatCount(projectCount) : "—";
   element("#ai-count").textContent = grouped ? formatCount(grouped.ai.length) : "—";
   if(showArchive){
@@ -507,7 +516,7 @@ element("#rescan-snapshot").addEventListener("click", async () => {
 });
 for (const tab of viewButtons) tab.addEventListener("click", () => navigate(tab.dataset.view as ResultView));
 function startAiScan(toolId = ""): void {
-  if (!isTauri() || archive?.busy() || activeScan || restoring || preparingRescan || pickingFolder || updates.busy() || exclusions?.busy || !exclusions?.ready) return;
+  if (!isTauri() || editorBusy || archive?.busy() || activeScan || restoring || preparingRescan || pickingFolder || updates.busy() || exclusions?.busy || !exclusions?.ready) return;
   if (toolId && !aiCatalog.some(tool=>tool.id===toolId)) return;
   aiToolSelect.value = toolId;
   diskRequest++; rootsLoading = false;
@@ -557,7 +566,7 @@ cancelButton.addEventListener("click", async () => {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const selection = target();
-  if (!selection || !isTauri() || archive?.busy() || activeScan || pickingFolder || restoring || preparingRescan || updates.busy() || !exclusions?.ready) return;
+  if (!selection || !isTauri() || editorBusy || archive?.busy() || activeScan || pickingFolder || restoring || preparingRescan || updates.busy() || !exclusions?.ready) return;
   const { root, mode, aiToolId } = selection;
   const scanId = crypto.randomUUID();
   const previousReport = lastReport; const previouslyRestored = restoredReport;
@@ -579,7 +588,8 @@ form.addEventListener("submit", async (event) => {
       focusCancel = false;
       if (document.activeElement === document.body) cancelButton.focus({ preventScroll: true });
     }
-    currentPath.textContent = pathName(progress.currentPath);
+    currentPath.textContent = mode==="ai" && !progress.finished && !progress.currentPath
+      ? storageCopy.analyzing : pathName(progress.currentPath);
     const disk = mode === "computer" ? ` · Disk ${progress.rootIndex}/${progress.rootCount}` : "";
     if (!cancelRequested) status.textContent = `${progress.finished ? "Preparing results" : "Scanning"}${disk} · ${formatCount(progress.stats.filesScanned)} files · ${formatCount(progress.stats.directoriesScanned)} folders · ${formatBytes(progress.stats.totalLogicalBytes)}`;
   };

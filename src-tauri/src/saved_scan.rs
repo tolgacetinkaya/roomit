@@ -123,6 +123,32 @@ mod tests {
     }
 
     #[test]
+    fn partial_scan_cannot_replace_a_complete_reference_or_invent_a_net_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let store = SavedScanStore::new(tmp.path().join("history"));
+        let run = |time: u64, bytes: usize, complete: bool| {
+            fs::write(source.join("sample"), vec![0; bytes]).unwrap();
+            let mut r = report(&time.to_string(), &source);
+            r.scanned_at_ms = time;
+            r.report.total_size_complete = complete;
+            r.report.roots[0].size_complete = complete;
+            let mut index = IndexWriter::new_in(&store.directory).unwrap().finish(time.to_string()).unwrap();
+            let growth = crate::growth::compare(&store, &index, &r, "source", None).unwrap();
+            store.save(&mut index, &r).unwrap();
+            growth
+        };
+        assert_eq!(run(1, 12, true).net_bytes, None);
+        let partial = run(2, 1, false);
+        assert_eq!(partial.net_bytes, None);
+        assert!(partial.changes.is_empty());
+        let resumed = run(3, 20, true);
+        assert_eq!(resumed.previous_ms, Some(1));
+        assert_eq!(resumed.net_bytes.as_deref(), Some("8"));
+        assert_eq!(run(4, 8, true).net_bytes.as_deref(), Some("-12"));
+    }
+    #[test]
     fn growth_baselines_survive_restart_interleaved_scopes_and_cancelled_scans() {
         let tmp=tempfile::tempdir().unwrap();
         let source=tmp.path().join("project");
@@ -134,7 +160,7 @@ mod tests {
             let mut r=report(id,&source);
             if cancelled {r.report.status=roomit_core::ScanStatus::Cancelled;}
             let mut index=IndexWriter::new_in(&store.directory).unwrap().finish(id.into()).unwrap();
-            let growth=crate::growth::compare(&store,&index,&r,scope).unwrap();
+            let growth=crate::growth::compare(&store,&index,&r,scope,None).unwrap();
             store.save(&mut index,&r).unwrap();
             growth
         };

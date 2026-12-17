@@ -22,6 +22,7 @@ pub(crate) fn map_key(path: &str) -> String {
 /// This writer owns an app-created temporary database, never a scanned file.
 /// Each insert updates the disk B-tree; there is no final all-results sort.
 pub(crate) struct IndexWriter {
+    pub track_sessions: bool,
     pub category_roots: Vec<(PathBuf, String)>,
     pub breakdown: crate::storage::Breakdown,
     pub skipped_models: usize,
@@ -62,9 +63,10 @@ impl IndexWriter {
                 search_key TEXT NOT NULL, complete INTEGER NOT NULL, parent_key TEXT NOT NULL,
                 PRIMARY KEY(kind,sort_key,path)) WITHOUT ROWID;
             CREATE INDEX map_children ON entries(parent_key,sort_key,path);
+            CREATE TABLE session_ids(path TEXT PRIMARY KEY, identity TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE model_files(bytes INTEGER NOT NULL, identity TEXT NOT NULL, modified TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(bytes,identity)) WITHOUT ROWID;
             BEGIN IMMEDIATE;").map_err(|e| e.to_string())?;
-        Ok(Self { connection, directory, rows_in_batch: 0, category_roots: crate::storage::category_roots(), breakdown: Default::default(), skipped_models:0 })
+        Ok(Self { connection, directory, rows_in_batch: 0, track_sessions: false, category_roots: crate::storage::category_roots(), breakdown: Default::default(), skipped_models:0 })
     }
     pub fn finish(self, id: String) -> Result<IndexSnapshot, String> {
         self.connection.execute_batch("COMMIT;").map_err(|e| e.to_string())?;
@@ -76,8 +78,16 @@ impl IndexWriter {
 }
 impl SizeSink for IndexWriter {
     fn record(&mut self, entry: &SizedEntry) -> io::Result<()> {
-        crate::storage::record(&mut self.breakdown, &self.category_roots, entry);
+        let session = crate::storage::record(&mut self.breakdown, &self.category_roots, entry);
         let result = (|| -> rusqlite::Result<()> {
+            // Capture identity next to the size observation. A running agent may
+            // append to this file before the remainder of the walk completes.
+            if self.track_sessions && session {
+                if let Ok(identity) = crate::models::file_identity(std::path::Path::new(&entry.path), entry.logical_bytes) {
+                    self.connection.prepare_cached("INSERT OR REPLACE INTO session_ids VALUES(?1,?2)")?
+                        .execute(params![entry.path,identity])?;
+                }
+            }
             let kind = if entry.kind == EntryKind::File { 0 } else { 1 };
             if !crate::models::record(&self.connection,entry)? {self.skipped_models+=1;}
             self.connection.prepare_cached(INSERT)?.execute(params![kind, size_key(entry.logical_bytes),

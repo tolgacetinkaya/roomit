@@ -46,6 +46,12 @@ fn open(path:&Path,metadata_only:bool)->io::Result<File>{
     #[cfg(not(windows))] let _=metadata_only;
     options.open(path)
 }
+/// Reuse the metadata-only handle and volume-qualified identity for hard links.
+pub(crate) fn file_identity(path: &Path, scanned_bytes: u64) -> io::Result<String> {
+    let info = stamp(&open(path, true)?)?;
+    if info.bytes != scanned_bytes { return Err(io::Error::other("File changed during scan")); }
+    Ok(info.identity)
+}
 pub fn record(db:&Connection,entry:&SizedEntry)->rusqlite::Result<bool> {
     let path=Path::new(&entry.path);
     if entry.kind!=EntryKind::File || entry.logical_bytes==0 || !candidate(path){return Ok(true);}

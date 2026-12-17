@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {locationLookup} from '../src/project-context.ts';
 
+test('reuse session mappings while filtering, invalidate them after discovery',()=>{
+  const report={projects:[]};
+  const groups={ai:[{title:'Codex',items:[{path:'/data'}]}]};
+  const projects=[{path:'/project',running:[],recent:[],sessionFiles:['/data/day/a','/data/day/b']}];
+  const lookup=locationLookup(report,groups,projects);
+  assert.equal(lookup,locationLookup(report,groups,projects));
+  assert.deepEqual(lookup('/data/day/b').linkedProjects,['/project']);
+  assert.deepEqual(locationLookup(report,groups,[])('/data/day/b').linkedProjects,[]);
+});
+
 test('large folders show the nearest workspace and only evidenced session projects',()=>{
   const report={projects:[{path:'G:/src/app'}],breakdown:{'claude-code':{projects:{'C:/user/.claude/projects/abc':{}}}}};
   const ai=[['Codex','C:/user/.codex'],['Open Design','C:/user/design'],['Claude Code','C:/user/.claude']]

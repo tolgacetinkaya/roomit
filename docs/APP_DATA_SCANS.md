@@ -18,9 +18,9 @@ of falling back to all tools. Missing data locations produce an actionable error
 Overlapping roots within a scan are deduplicated. A known data root can contain
 data used by another tool; these are location totals, not exclusive ownership.
 
-Custom model directories, environment-variable overrides and project-local tool
-data outside these known roots are not discovered by this scope. Use a folder
-scan to inspect them. An installed tool can have no known data yet.
+Known roots include supported local overrides for `CODEX_HOME`, `CLAUDE_CONFIG_DIR`
+and `OD_DATA_DIR` when visible to Roomit. Use a folder scan for other custom
+locations. An installed tool can have no known data yet.
 
 The Windows storage preview adds **Local data by type** to the Codex and Claude
 Code cards. It counts file lengths within the tool's detected roots. Known
@@ -33,9 +33,55 @@ labeled partial.
 
 **Overview** and **AI storage map** show changes in scan-root totals, immediate
 subfolders, project dependencies and tool categories. Comparison uses the last
-finished scan with matching scope, tool, roots and exclusions among the eight
-most recent scopes. Partial snapshots only supply comparable measurements.
-Cancelled scans preserve the previous baseline. These rows can overlap.
+complete reference with matching scope, tool, roots and exclusions among eight
+retained scopes. A first partial scan supplies only complete rows. Partial and
+cancelled scans preserve an existing reference. These rows can overlap. Net
+change uses the full logical byte count, independently of the breakdown.
+
+### AI sessions by project
+
+Run **Scan AI data** with **All AI tools** to combine tools in one scan.
+**Scan app data** on a single tool card keeps the scope limited to that tool.
+In **AI storage map** or **Projects**, open **AI sessions by project**, then
+expand a project and a tool. The tool filter updates the totals. Matching
+uses full project paths so folders with the same name remain separate.
+
+Repeat the same scan for **Growth**. An older Codex-only all-tools report
+cannot establish growth for newly supported tools. The first combined scan
+starts a new reference. The comparison date may differ from the overall
+scan date. **Size** shows current session file lengths. Removed files affect
+the project summary. Individual session changes cover files still present.
+
+Roomit does not open transcripts or select message bodies. Project discovery's
+seven-day limit does not apply. Unknown project paths appear under **Unmatched**.
+
+- **Codex** uses indexed `.jsonl` and `.jsonl.zst` files in `sessions` and
+  `archived_sessions`, working directories, rollout paths and thread edges
+  from the local SQLite index.
+- **Claude Code** measures project transcripts and nested `subagents` files.
+  The session directory identifies the parent. Roomit uses session IDs,
+  project paths and original paths from `sessions-index.json`. If the index
+  lacks the path, Roomit can match the folder against a unique known working
+  directory from the scan. Ambiguous matches stay unassigned.
+- **Gemini CLI** measures `tmp/*/chats/session-*.json` and `.jsonl` files.
+  Project evidence comes from `.project_root`, `projects.json` or an exact
+  hash match against a known working directory. Metadata reads are bounded
+  to 8 MiB per JSON index and 32 KiB per path marker. Missing metadata does
+  not prevent file measurement.
+- **OpenCode** reads session IDs, directories and available update times from
+  `opencode.db` in detected data roots. The shared database contributes to
+  general storage. Its individual sessions have counts and a database location
+  only. No database bytes are allocated to projects or session growth.
+
+Hard links count once in this panel. Ambiguous owners appear under Shared.
+Changes in assignment cannot move a file's previous bytes between projects.
+Replacements and compression can appear as both added and missing files.
+The reference keeps file identities, byte counts and project evidence locally.
+There is no session count limit. Roomit processes files, parent links and
+previous measurements using disk-backed SQLite tables. Large scans need
+temporary disk space. The interface loads ten session groups at a time.
+Incomplete session directories or unstable file metadata preserve the last
+usable reference. Logical sizes do not predict recoverable space.
 
 **Possible model copies** groups nonempty GGUF, safetensors, ONNX and Ollama
 model blobs by size within the current scan. File identities collapse hardlink

@@ -6,7 +6,23 @@ export interface Workspace {path:string; running:string[]; recent:string[]; last
 export interface ProjectDiscovery {projects:Workspace[]; warnings:string[]}
 export interface LocationContext {project?:string; linkedProjects?:string[]; tools:string[]}
 
+// Filters re-render the same report. Retain its lookup only while that report
+// is live, and invalidate it as soon as discovery supplies a new workspace list.
+const lookups = new WeakMap<InspectionReport, {
+  groups: GroupedReport;
+  workspaces: Workspace[];
+  lookup: (path: string) => LocationContext;
+}>();
+
 export function locationLookup(report:InspectionReport, groups:GroupedReport, workspaces:Workspace[]) {
+  const cached=lookups.get(report);
+  if(cached && cached.groups===groups && cached.workspaces===workspaces) return cached.lookup;
+  const lookup=buildLookup(report,groups,workspaces);
+  lookups.set(report,{groups,workspaces,lookup});
+  return lookup;
+}
+
+function buildLookup(report:InspectionReport, groups:GroupedReport, workspaces:Workspace[]) {
   const projects=new Map<string,LocationContext>();
   const owners=new Map<string,string>();
   for(const project of report.projects) projects.set(pathKey(project.path),{project:project.path,tools:[]});
@@ -23,7 +39,7 @@ export function locationLookup(report:InspectionReport, groups:GroupedReport, wo
     const ancestors:string[]=[];
     for(let p=key;p;p=p.slice(0,Math.max(0,p.lastIndexOf("/")))){
       ancestors.push(p);
-      if(owners.get(p)==="Codex"){
+      if(owners.get(p)==="Codex" || sessions.get(p)?.has(workspace.path)){
         for(const ancestor of ancestors){
           const links=sessions.get(ancestor)??new Set<string>();links.add(workspace.path);sessions.set(ancestor,links);
         }

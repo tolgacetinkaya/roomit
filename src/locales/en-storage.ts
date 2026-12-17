@@ -1,4 +1,8 @@
 export const storageCopy = {
+  analyzing: "Comparing storage and session records…",
+  netChange: (value: string) => `${value} net change in logical size · Reclaimable space is unknown.`,
+  changesHeading: "Storage changes",
+  compared: (date: string) => `Compared with ${date}. Folder and category totals may overlap.`,
   heading: "AI data on disk",
   largestTool: "Largest measured tool",
   folder: "Folder",

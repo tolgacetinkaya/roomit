@@ -18,7 +18,7 @@ pub(crate) fn identity(name: &str, path: &str) -> Option<(String, String)> {
         ("PhpStorm", &["phpstorm64", "phpstorm"], &["phpstorm", "phpstorm.app"]),
         ("DataGrip", &["datagrip64", "datagrip"], &["datagrip", "datagrip.app"]),
         ("Visual Studio", &["devenv"], &["microsoft visual studio"]),
-        ("Xcode", &["xcode"], &["xcode.app"]),
+        ("Xcode", &["xcode"], &["xcode.app", "xcode-beta.app"]),
         ("Zed", &["zed"], &["zed", "zed.app"]),
         ("Sublime Text", &["sublime_text"], &["sublime text", "sublime text.app"]),
         ("Notepad++", &["notepad++"], &["notepad++"]),
@@ -28,7 +28,9 @@ pub(crate) fn identity(name: &str, path: &str) -> Option<(String, String)> {
         || binary.ends_with(" helper") || binary.ends_with(" helper (renderer)") || binary.ends_with(" helper (gpu)") || binary.ends_with(" helper (plugin)");
     for &(label, binaries, folders) in products {
         let launcher = binaries.contains(&binary);
-        if !launcher && !helper { continue; }
+        let xcode_helper = label == "Xcode" && ["sourcekitservice", "sourcekit-lsp",
+            "xcbuildservice", "swiftbuildservice"].contains(&binary);
+        if !launcher && !helper && !xcode_helper { continue; }
         let mut end = 0;
         for segment in path.split('/') {
             end += segment.len();
@@ -58,6 +60,8 @@ mod tests {
         assert_eq!(identity("Code Helper (Renderer)","/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/x").unwrap().1,"Visual Studio Code");
         assert_eq!(identity("java","/apps/JetBrains/PyCharm 2026.2/jbr/bin/java").unwrap().1,"PyCharm");
         assert_eq!(identity("Code.exe","D:/portable/editor/Code.exe").unwrap().1,"Visual Studio Code");
+        assert_eq!(identity("XCBuildService","/Applications/Xcode.app/Contents/Developer/XCBuildService").unwrap().1,"Xcode");
+        assert!(identity("XCBuildService","/usr/bin/XCBuildService").is_none());
         assert_ne!(main.0,identity("studio64.exe","D:/Android Studio/bin/studio64.exe").unwrap().0);
     }
 }
