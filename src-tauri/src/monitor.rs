@@ -31,6 +31,8 @@ pub(crate) struct NetworkRow { pub name: String, pub received_per_second: Option
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub device_groups: Option<Vec<crate::devices::live::Group>>,
     pub sampled_at_ms: u64, pub cpu_percent: Option<f32>, pub memory_used: String, pub memory_total: String,
     pub memory_installed: Option<String>,
     pub memory_available: String,
@@ -136,10 +138,16 @@ pub(crate) fn process_tool(name: &str, exe: &str, script: &str, tools: &[Tool]) 
     None
 }
 impl Sampler {
-    pub fn sample(&mut self) -> Snapshot {
+    #[cfg(test)]
+    pub fn sample(&mut self) -> Snapshot { self.sample_with_devices(false) }
+    pub fn sample_with_devices(&mut self, devices: bool) -> Snapshot {
         let now = Instant::now();
         if self.last.is_some_and(|last| now.duration_since(last).as_secs_f64() < 1.0) {
-            if let Some(cached) = &self.cached { return cached.clone(); }
+            if let Some(cached) = &self.cached {
+                let mut snapshot = cached.clone();
+                if !devices { snapshot.device_groups = None; }
+                return snapshot;
+            }
         }
         let seconds = self.last.map(|last| now.duration_since(last).as_secs_f64());
         let warmed = seconds.is_some_and(|s| (0.2..=15.0).contains(&s));
@@ -208,6 +216,7 @@ impl Sampler {
             cpu_percent: warmed.then(|| self.system.global_cpu_usage().clamp(0.0, 100.0)), memory_used: self.system.used_memory().to_string(), memory_total: self.system.total_memory().to_string(),
             memory_installed:installed_memory().filter(|bytes|*bytes>=self.system.total_memory()).map(|bytes|bytes.to_string()),
             memory_available:self.system.available_memory().to_string(),
+            device_groups: devices.then(|| crate::devices::live::sample(&self.system, gpu_reading)),
             processes, networks, cpu_count, gpu_status: gpu_frame.reason.clone(), gpu_ai, gpu_tools, app_gpu,
             app_network_status: "Network rates are per adapter. Per-app traffic and LAN / internet separation are not measured yet.".into() };
         self.process_starts=process_starts;self.last = Some(Instant::now()); self.cached = Some(snapshot.clone()); snapshot

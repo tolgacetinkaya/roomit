@@ -25,7 +25,11 @@ import {groupProcesses,processScope} from "./process-groups";
 import {createProcessTable} from "./process-table";
 import {dockerPanel} from "./docker-panel";
 import {idePanel} from "./ide-panel";
+import {devicePanel} from "./device-panel";
+import {deviceCopy} from "./locales/en-devices";
+import type {DeviceSample} from "./device-model";
 import {ideCopy} from "./locales/en-ide";
+import {locationCopy} from "./locales/en-locations";
 import {icon} from "./icons";
 import {dockerCopy} from "./locales/en-docker";
 import type {ProcessTableState} from "./process-table";
@@ -36,7 +40,7 @@ interface Snapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;
 const el=(tag:string,text="",cls=""):HTMLElement=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 const percent=(n:number|null)=>n===null?"Measuring…":`${n.toLocaleString("en-US",{maximumFractionDigits:1})}%`;
 const rate=(n:number|null)=>n===null?"Measuring…":`${formatBytes(Math.max(0,Math.round(n)).toString())}/s`;
-export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tools"|"activity",tool?:string)=>void,scanTool?:(id:string)=>void,scanBlocked:()=>boolean=()=>false,setEditorBusy:(busy:boolean)=>void=()=>{}):{show:(view:string,report:InspectionReport|null,groups:GroupedReport|null)=>void;coverage:()=>HTMLElement}{
+export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tools"|"activity",tool?:string)=>void,scanTool?:(id:string)=>void,scanBlocked:()=>boolean=()=>false,setEditorBusy:(busy:boolean)=>void=()=>{},manageLocations?:(id:string)=>void):{show:(view:string,report:InspectionReport|null,groups:GroupedReport|null)=>void;coverage:()=>HTMLElement}{
   let current:string="",report:InspectionReport|null=null,groups:GroupedReport|null=null;
   let inventory:Inventory|null=null,snapshot:Snapshot|null=null,inventoryError="",monitorError="",inventoryBusy=false,monitorBusy=false,paused=false;
   let networkName="",processQuery="",processSort:ProcessSort="memory",timer:ReturnType<typeof setTimeout>|undefined;
@@ -82,7 +86,9 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   let metrics:HTMLElement|null=null,toolsList:HTMLElement|null=null,processes:HTMLElement|null=null,sampleLabel:HTMLElement|null=null;
   const docker=dockerPanel();
   const editors=idePanel(scanBlocked,setEditorBusy);
-  let resourceView:"apps"|"docker"|"editors"="apps";
+  const devices=devicePanel(scanBlocked,setEditorBusy);
+  let resourceView:"apps"|"docker"|"editors"|"devices"="apps";
+  const showingDevices=()=>current==="activity"&&resourceView==="devices";
   const showingDocker=()=>current==="activity"&&resourceView==="docker";
   const syncDocker=()=>docker.update(showingDocker()&&!document.hidden,paused);
   const visible=()=>["control","tools","activity"].includes(current)&&!document.hidden&&!showingDocker();
@@ -94,7 +100,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   async function poll():Promise<void>{
     clearTimeout(timer);if(!visible()||paused||monitorBusy||!isTauri())return;monitorBusy=true;
     const generation = samplingGeneration;
-    try{const next=await invoke<Snapshot>("resource_snapshot");if(!visible()||paused||generation!==samplingGeneration)return;snapshot=next;monitorError="";
+    try{const next=await invoke<Snapshot & DeviceSample>("resource_snapshot",{includeDevices:showingDevices()});if(!visible()||paused||generation!==samplingGeneration)return;snapshot=next;monitorError="";
       const ram=memoryBreakdown(snapshot.memoryTotal,snapshot.memoryUsed,snapshot.memoryAvailable),gpu=snapshot.gpuAi;
       const at=snapshot.sampledAtMs;
       observeToolMemory(observations, at, snapshot.processes);
@@ -120,6 +126,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     updateNetwork();
     const state=toolState();
     if(current==="activity"&&resourceView==="editors")editors.update(snapshot,displayMode,monitorError,paused,pendingBreak);
+    if(showingDevices())devices.update(snapshot,displayMode,monitorError,paused,pendingBreak);
     if(sampleLabel)sampleLabel.textContent=state==="live"&&snapshot?`Latest sample ${new Date(snapshot.sampledAtMs).toLocaleTimeString("en-US")} · Every 2 seconds`:state==="unavailable"?`Measurement unavailable: ${monitorError}`:state==="paused"?"Live monitoring paused.":"Collecting first sample…";
     for(const card of container.querySelectorAll<HTMLElement>("[data-tool-usage]")){
       const id=card.dataset.toolUsage!, usage=toolUsage(snapshot?.processes||[],id);
@@ -208,7 +215,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
           const scan=document.createElement("button");scan.type="button";scan.className="secondary";
           scan.textContent=shared?storageCopy.scanShared:"Scan app data";scan.dataset.scanTool=owner;
           scan.setAttribute("aria-label",shared?storageCopy.scanShared:`Scan ${tool.name} app data`);scan.disabled=scanBlocked();
-          scan.title="Scan known data locations only. Replaces the latest saved scan; files stay unchanged.";
+          scan.title=locationCopy.scanHint;
           scan.onclick=()=>scanTool(owner);actions.append(scan);
         }
         if(scopedTo(owner)||group){
@@ -216,6 +223,13 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
           view.textContent=shared?storageCopy.viewShared:"View scanned data";view.onclick=()=>navigate("ai",group?.id);actions.append(view);
         }
         body.append(actions);
+      }
+      if(manageLocations){
+        const manage=document.createElement("button");
+        manage.type="button";manage.className="text-button";manage.textContent=locationCopy.title;
+        manage.dataset.scanTool=tool.id;manage.disabled=scanBlocked();
+        manage.onclick=()=>manageLocations(tool.id);
+        body.append(manage);
       }
       body.append(details);
     }
@@ -298,10 +312,10 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     if(current==="activity"){
       const views=el("div","","view-switch docker-switch");
       views.setAttribute("role","group");views.setAttribute("aria-label",dockerCopy.views);
-      for(const [view,text] of [["apps",dockerCopy.apps],["docker",dockerCopy.docker],["editors",ideCopy.tab]] as const){
+      for(const [view,text] of [["apps",dockerCopy.apps],["docker",dockerCopy.docker],["editors",ideCopy.tab],["devices",deviceCopy.tab]] as const){
         const tab=document.createElement("button");tab.type="button";tab.className="secondary";
         tab.setAttribute("aria-pressed",String(resourceView===view));
-        tab.append(view==="docker"?toolLogo("docker",16):icon(view==="apps"?"overview":"project"));
+        tab.append(view==="docker"?toolLogo("docker",16):icon(view==="apps"?"overview":view==="devices"?"computer":"project"));
         tab.append(text);
         tab.onclick=()=>{
           if(resourceView===view)return;
@@ -313,6 +327,9 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
         views.append(tab);
       }
       liveHeader.prepend(views);
+      if(showingDevices()){
+        container.append(liveHeader,devices.element);updateLive();return;
+      }
       if(resourceView==="editors"){
         container.append(liveHeader,editors.element);updateLive();return;
       }

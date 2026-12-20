@@ -217,6 +217,19 @@ footer span:last-child { font-size: 8px; letter-spacing: 1.2px; }
 .exclusion-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: .8rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .exclusion-list li > span { min-width: 0; }
 .exclusion-list button { flex-shrink: 0; font-size: .75rem; }
+#ai-target label {flex:none}
+#ai-target select {flex:1}
+#ai-target .hint {flex:1}
+.ai-locations .exclusion-heading {flex-wrap:wrap;gap:10px;margin-top:8px}
+.ai-locations .exclusion-heading label:not([hidden]) {display:flex;align-items:center;gap:10px;flex:1 1 290px;min-width:0;font-size:13px}
+.ai-locations select {flex:1;max-width:320px}
+.ai-locations .location-actions {display:flex;align-items:center;gap:10px}
+.ai-locations .report-path {display:block;margin-top:4px;overflow-wrap:anywhere}
+.ai-locations p:empty {display:none}
+@media (max-width:960px) {
+  #ai-target {flex-wrap:wrap}
+  #ai-target .hint {flex-basis:100%;margin:0}
+}
 .automatic-exclusions { border-top: 1px solid var(--line); padding-top: 12px; }
 .automatic-exclusions summary { cursor: pointer; font-size: .8rem; }
 .scan-scope-note { margin-top: 12px; }

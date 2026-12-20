@@ -82,6 +82,7 @@ pub fn record(data: &mut Breakdown, roots: &[(PathBuf, String)], entry: &SizedEn
     let path = Path::new(&entry.path);
     for (root, tool) in roots {
         let Ok(relative) = path.strip_prefix(root) else { continue };
+        if !matches!(tool.as_str(),"gemini"|"codex"|"claude-code") {return false;}
         if tool=="gemini" {return entry.kind==EntryKind::File && session_file(tool,relative);}
         let info = data.entry(tool.clone()).or_default();
         if entry.kind != EntryKind::File {

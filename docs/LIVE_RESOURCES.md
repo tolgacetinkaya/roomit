@@ -122,3 +122,35 @@ location only. Skipped or unreadable entries can reduce coverage. Sizes
 are logical bytes, not physical or reclaimable space. The result stays in
 memory and does not replace the saved file scan. Cancel keeps the previous
 snapshot. Use **Refresh disk usage** after folder or exclusion changes.
+
+## Virtual devices
+
+Open **Live resources → Virtual devices**. The first visit reads local device
+registrations. Use **Refresh devices** after creating or removing a device.
+Roomit never boots a device, launches adb or simctl, or starts a service.
+
+| Platform | Configuration | Live evidence |
+| --- | --- | --- |
+| Android Emulator on Windows and macOS | AVD index files in Android user and emulator homes, including ANDROID_AVD_HOME, and the referenced .avd configuration | SDK emulator or QEMU executable with a unique AVD argument |
+| Apple Simulator on macOS | User CoreSimulator device.plist records | A launchd_sim tree linked to one device ID through launcher arguments or executable paths |
+
+Live samples use the existing foreground monitor. CPU is normalized to the
+host, RAM sums resident process bytes, and Windows GPU readings depend on
+available counters. A shared or unidentifiable process can leave a device
+without readings. Apple boot state is a separate snapshot at inventory
+refresh. No live match does not prove that a device stopped. The frontend
+receives hashed matching keys and process IDs without raw launch arguments.
+
+Choose **Measure disk usage** and expand a device to compare its allocated
+bytes, logical data, snapshots and configured virtual capacity when known.
+Snapshots are included in the logical total. **Show in folder** opens the
+measured location. SDK system images and user-owned simulator runtimes appear
+separately. System-managed Apple runtimes outside user storage can appear
+with an unknown size. The SDK in IDE storage can include the same images.
+Avoid adding totals from different tabs.
+
+The scan observes exclusions, skips redirected folders and counts hard links
+once, with shared images first. Allocated bytes can include shared filesystem
+blocks and do not predict reclaimable space. Cancel retains the last completed
+view. Device measurements stay in memory and leave the saved file scan intact.
+Refresh disk usage after changing exclusions or running a device.

@@ -1,16 +1,10 @@
 use std::path::{Path, PathBuf};
 
 /// Probe only the supported per-user data roots, never enumerate home or disks.
-pub(crate) fn roots(tool_id: Option<&str>) -> Result<Vec<PathBuf>, String> {
-    let home = crate::computer::user_home().ok_or("Home folder not found. Select a folder to scan.")?;
-    let roots = selected_roots(&home, tool_id)?;
-    if roots.is_empty() { return Err("No known AI data folders found. Choose a folder to scan a custom location.".into()); }
-    Ok(roots)
-}
-pub(crate) fn root_owners(tool_id: Option<&str>) -> std::collections::BTreeMap<PathBuf, String> {
-    let Some(home) = crate::computer::user_home() else { return Default::default() };
+pub(crate) fn known_owners(home: &Path, tool_id: Option<&str>) -> std::collections::BTreeMap<PathBuf, String> {
     crate::inventory::catalog().into_iter().filter(|tool| tool_id.is_none_or(|id| id == tool.id))
-        .flat_map(|tool| crate::inventory::data_candidates(&tool, &home).into_iter()
+        .flat_map(|tool| crate::inventory::data_candidates(&tool, home).into_iter()
+            .filter(|p|std::fs::symlink_metadata(p).is_ok_and(|m|m.is_dir() && !crate::disk_usage::protected(&m)))
             .filter_map(|path| dunce::canonicalize(path).ok()).map(move |path| (path, tool.name.clone())))
         .collect()
 }
@@ -22,22 +16,17 @@ pub(crate) fn tool_name(tool_id: Option<&str>) -> Result<Option<String>, String>
     tool_id.map(|id| crate::inventory::catalog().into_iter().find(|tool| tool.id == id)
         .map(|tool| tool.name).ok_or_else(|| "Unknown AI tool. Select a supported tool.".into())).transpose()
 }
+pub(crate) fn primary_owners(home:&Path, tool_id:Option<&str>) -> std::collections::BTreeMap<PathBuf,String> {
+    let known=known_owners(home,tool_id);
+    known.iter().filter(|(p,_)| !p.ancestors().skip(1).any(|parent|known.contains_key(parent)))
+        .map(|(p,name)|(p.clone(),name.clone())).collect()
+}
+#[cfg(test)]
 fn selected_roots(home: &Path, tool_id: Option<&str>) -> Result<Vec<PathBuf>, String> {
     tool_name(tool_id)?;
-    let mut candidates: Vec<_> = crate::inventory::catalog().iter()
-        .filter(|tool| tool_id.is_none_or(|id| tool.id == id))
-        .flat_map(|tool| crate::inventory::data_candidates(tool, home)).collect();
-    candidates.sort(); candidates.dedup();
-    let mut roots: Vec<PathBuf> = candidates.into_iter()
-        .filter(|path| std::fs::symlink_metadata(path).is_ok_and(|m| {
-            #[cfg(windows)]
-            let link = { use std::os::windows::fs::MetadataExt; m.file_attributes() & 0x400 != 0 };
-            #[cfg(not(windows))]
-            let link = m.is_symlink();
-            m.is_dir() && !link
-        })).collect();
-    let all = roots.clone(); roots.retain(|path| !all.iter().any(|parent| path != parent && path.starts_with(parent)));
-    Ok(roots)
+    Ok(primary_owners(home,tool_id).into_keys().map(|p|{
+        dunce::canonicalize(home).ok().and_then(|root|p.strip_prefix(root).ok().map(|s|home.join(s))).unwrap_or(p)
+    }).collect())
 }
 
 #[cfg(test)]

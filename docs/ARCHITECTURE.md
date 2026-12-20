@@ -77,7 +77,9 @@ selected AI-directory root is recognized too. AI instructions `AGENTS.md`,
 are protected, as are Git/SSH directories, Git worktree reference files and
 `.env` / `.env.*`. This is a starter rule set, not exhaustive tool support.
 Names establish evidence, not file-format or installed-tool verification.
-Custom locations and environment-variable overrides are not auto-discovered.
+AI scans merge catalog locations and supported environment overrides with
+[user-linked folders](APP_DATA_SCANS.md#custom-storage-locations). The AI size
+sink partitions nested roots and resolves hard links before accumulating bytes.
 
 Sources checked for the new path associations:
 

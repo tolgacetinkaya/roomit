@@ -23,27 +23,24 @@ schedule or a list of features already available.
   groups and measures known Android Studio, VS Code and Xcode data folders.
   Shared SDKs, Gradle caches and detected Gradle outputs have a separate group.
 
-## Next after IDEs and editors
+## Local features after 0.5.0
 
-1. **Android Emulator and Apple Simulator.** Show configured and running counts
-   on Windows and macOS for Android and on macOS for Apple platforms. List each
-   device, runtime, state, disk usage (data, snapshots and shared images),
-   live CPU, RAM and supported GPU usage. Separate shared runtime costs from
-   device costs, virtual capacity from allocated space and unknown readings
-   from zero. Avoid counting a device again under its IDE.
+- [Per-tool folder mappings](APP_DATA_SCANS.md#custom-storage-locations) persist
+  across restarts and account for nested paths, hard links and offline drives.
 
-Reuse Live resources and existing storage details. Inspect only local tools
-with available access. Never boot devices, start services or remove data.
+- [Virtual devices](LIVE_RESOURCES.md#virtual-devices) groups Android Emulator
+  and Apple Simulator devices by configuration. Inspect live host processes,
+  device storage, snapshots and shared images separately. Real running-device
+  checks on Windows and macOS are pending.
 
 ## Other proposed priorities
 
 | Priority | Idea | What would make it useful |
 | --- | --- | --- |
 | 1 | Explain AI data categories | Distinguish models, history, settings, logs and known regenerable caches. Show the matching rule, evidence and uncertainty. Keep unclassified data explicit. |
-| 2 | Custom storage locations per tool | Let users attach a folder on another disk to a tool and remember it. Apply exclusions, deduplicate overlaps and handle missing drives without widening the scan. |
-| 3 | Compare scan snapshots | Show which apps and folders grew or shrank, with dates. Compare equivalent scopes and exclusions; never treat a partial scan as proof that data disappeared. |
-| 4 | Resource and storage thresholds | Optional local alerts while Roomit is open. Separate sustained usage from short spikes and let users control notification frequency. |
-| 5 | Broader platform confidence | Expand CI coverage and reproducible fixtures. Verify Windows packages and exercise first launch, scans and a version-to-version update on a physical MacBook. |
+| 2 | Compare scan snapshots | Show which apps and folders grew or shrank, with dates. Compare equivalent scopes and exclusions. Preserve previous measurements when coverage is incomplete. |
+| 3 | Resource and storage thresholds | Optional local alerts while Roomit is open. Separate sustained usage from short spikes and let users control notification frequency. |
+| 4 | Broader platform confidence | Expand CI coverage and reproducible fixtures. Verify Windows packages and exercise first launch, scans and a version-to-version update on a physical MacBook. |
 
 ## Explore later
 

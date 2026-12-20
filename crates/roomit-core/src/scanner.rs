@@ -60,6 +60,8 @@ pub fn scan_workspace<F: FnMut(&ScanProgress)>(
 /// Receives each measured regular file and subdirectory exactly once. Errors
 /// abort explicitly; a failed sink must never silently return an incomplete index.
 pub trait SizeSink {
+    /// A scoped scan may partition nested locations and count hard links once.
+    fn include(&mut self, _path: &Path, _metadata: &fs::Metadata) -> io::Result<bool> { Ok(true) }
     fn record(&mut self, entry: &SizedEntry) -> io::Result<()>;
 }
 impl<F: FnMut(&SizedEntry) -> io::Result<()>> SizeSink for F {
@@ -351,7 +353,17 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
                 continue;
             }
             let mut skipped = true;
-            match fs::symlink_metadata(&path) {
+            let mut metadata = fs::symlink_metadata(&path);
+            if let (Ok(meta), Some(sink)) = (&metadata, &mut self.size_sink) {
+                if !is_link(meta) && !(self.options.exclude_system_attributes && system_attribute(meta)) {
+                    match sink.include(&path, meta) {
+                        Ok(false) => continue,
+                        Err(error) => metadata = Err(error),
+                        Ok(true) => (),
+                    }
+                }
+            }
+            match metadata {
                 Ok(metadata) if self.options.exclude_system_attributes && system_attribute(&metadata) => {
                     self.report.stats.excluded_entries += 1;
                 }

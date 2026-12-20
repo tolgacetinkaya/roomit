@@ -20,6 +20,8 @@ import "./archive.css";
 import { parseMinimumGb } from "./size-filter";
 import { disposeSizeBrowser } from "./size-browser";
 import { installExclusions } from "./exclusions";
+import { installLocations } from "./locations";
+import { locationCopy } from "./locales/en-locations";
 import { snapshotTitle, snapshotDate } from "./snapshot";
 import { installFreshness } from "./freshness";
 import "./styles.css";
@@ -87,6 +89,9 @@ element(".local-badge").prepend(icon("shield"));
 let activeScan: string | null = null;
 let cancelRequested = false;
 let pickingFolder = false;
+element("#ai-scope-description").textContent=locationCopy.scope;
+element("#ai-target .hint").textContent=locationCopy.hint;
+const locations=installLocations(aiToolSelect,busy=>{pickingFolder=busy;updateControls();});
 let rootsLoading = false;
 let restoring = isTauri();
 let preparingRescan = false;
@@ -114,6 +119,7 @@ function updateControls(): void {
   diskInfo.hidden = mode === "folder" || mode === "ai" || rootsLoading || !disks.length;
   diskSelect.disabled = !native || busy || rootsLoading;
   aiToolSelect.disabled = !native || busy;
+  locations.update(mode==="ai",busy||!exclusions?.ready);
   for (const action of document.querySelectorAll<HTMLButtonElement>("[data-scan-tool]")) action.disabled = !native || busy || !exclusions?.ready;
   input.disabled = !native || busy;
   chooseFolder.disabled = !native || busy;
@@ -126,7 +132,7 @@ function updateControls(): void {
   element<HTMLButtonElement>("#sidebar-new-scan").disabled = busy;
   element<HTMLButtonElement>("#menu-new-scan").disabled = busy;
   element("#runtime-note").textContent = !native ? "Browser preview · Scanning is available in the desktop app."
-    : mode === "ai" ? "Known AI data locations only · Custom locations are outside this scope"
+    : mode === "ai" ? locationCopy.runtime
     : mode === "folder" ? "Selecting a folder does not start a scan. Subfolders are included."
     : mode === "disk" ? "Selected disk only · No item or depth limit"
     : "All local disks · Network volumes excluded · No item limit";
@@ -270,7 +276,13 @@ for(const [value,label] of [["all",archiveCopy.all],["archive",archiveCopy.candi
 resultsHeader.before(largeNav);sizeForm.after(archive.panel);
 const workspace = installWorkspace(element("#workspace-panel"), navigate, startAiScan,
   () => !isTauri() || Boolean(archive?.busy()) || archiveBlocked(),
-  busy=>{editorBusy=busy;updateControls();});
+  busy=>{editorBusy=busy;updateControls();},toolId=>{
+    if(archiveBlocked()||archive?.busy())return;
+    aiToolSelect.value=toolId;
+    for(const radio of modeInputs)radio.checked=radio.value==="ai";
+    openScanSetup();
+    locations.show();
+  });
 const shell = installShell(navigate, openScanSetup);
 let settingsExpanded = false;
 let restoredReport = false;
@@ -308,7 +320,7 @@ function renderScanLayout(): void {
   toggleScan.textContent = "Close";
   toggleScan.setAttribute("aria-expanded", String(!form.hidden));
   element("#inspect-title").textContent = running ? (scanMode() === "ai" ? `Scanning ${aiScopeLabel()}` : "Scan in progress") : "Choose a scan scope";
-  element("#scan-caption").textContent = scanMode() === "ai" ? `${aiScopeLabel()} · Other disks are not scanned`
+  element("#scan-caption").textContent = scanMode() === "ai" ? `${aiScopeLabel()} · ${locationCopy.caption}`
     : scanMode() === "computer" ? "All connected local disks" : scanMode() === "disk" ? `One disk · ${pathName(diskSelect.value) || "Select disk"}` : pathName(input.value) || "Select a folder to inspect, including its subfolders.";
   element("#scan-elapsed").hidden = !running;
   element(".report-panel").hidden = ["control", "tools", "activity"].includes(currentView) || (currentView !== "largest" && !lastReport && (running || expanded));
@@ -538,6 +550,7 @@ exclusions = installExclusions(() => {
   updateControls();
   if (exclusions && !exclusions.busy && !exclusions.ready) { settingsExpanded = true; renderCurrent(); }
 }, () => {
+  queueMicrotask(()=>locations.refresh());
   status.className = "";
   status.textContent = lastReport ? "Exclusions saved. Current results belong to the previous scan. Rescan to apply your changes." : "Exclusions saved.";
 });

@@ -6,6 +6,17 @@ const finding = (path, bytes, overrides = {}) => ({ path, logicalBytes: String(b
   kind: 'directory', category: 'buildOutput', disposition: 'reviewRequired', tool: '.NET', ruleId: 'test', reason: 'test', ...overrides });
 const report = (findings, projects = [], resultsTruncated = false) => ({ findings, projects, resultsTruncated });
 
+test('nested tool roots keep their partitioned totals without repeating findings',()=>{
+  const r=report([finding('D:/AI/models',50),finding('D:/AI/models/cache',20)]);
+  r.aiRootOwners={'D:/AI':'Codex','D:/AI/models':'Ollama','E:/extras':'Codex'};
+  r.roots=[['D:/AI',10],['D:/AI/models',50],['E:/extras',4]].map(([path,bytes])=>({
+    path,status:'completed',logicalBytes:String(bytes),sizeComplete:true,
+  }));
+  const groups=groupReport(r);
+  assert.deepEqual(groups.ai.map(g=>[g.title,g.logicalBytes]),[['Ollama','50'],['Codex','14']]);
+  assert.equal(groups.projects.length,0);
+});
+
 test('nested folders and duplicate findings are counted once', () => {
   const findings = [finding('/app/bin/nested', 4), finding('/app/bin', 10), finding('/app/bin', 10), finding('/app/obj', 5)];
   const grouped = groupReport(report(findings, [{ path: '/app', ecosystems: ['.NET'] }]));

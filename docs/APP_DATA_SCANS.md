@@ -1,7 +1,7 @@
 # Per-application AI data scans
 
 In **Your AI tools**, choose **Scan app data** on a tool card to scan only that
-tool's known user-data locations. Alternatively, open **New scan**, select the AI
+tool's detected and linked folders. Alternatively, open **New scan**, select the AI
 scope, and choose a tool under **AI application**. **All AI tools** retains the
 combined scan. Choosing a dropdown option alone does not start a scan.
 
@@ -12,15 +12,31 @@ including after restarting Roomit. As with other scan types, each successful or
 cancelled scan replaces the single latest saved report. A failed scan preserves
 the previous report. Partial results are explicitly labeled.
 
-The native backend resolves a catalog tool ID to known data locations, without
-walking other disks or searching every home subfolder. Unknown IDs fail instead
-of falling back to all tools. Missing data locations produce an actionable error.
-Overlapping roots within a scan are deduplicated. A known data root can contain
-data used by another tool; these are location totals, not exclusive ownership.
+### Custom storage locations
+
+Open **New scan → AI locations → Custom storage locations**. Choose a tool,
+then **Link folders…** to add one or more folders on a local or external disk.
+The same control on an expanded **My tools** card preselects that tool.
+Choose **Start scan** to apply changes. **Unlink** removes only the mapping,
+including when the drive is offline. It leaves the folder and its files intact.
+
+Roomit saves mappings in the local app configuration file `ai-locations.json`.
+User exclusions and automatic protection take precedence. Directories reached
+through links, network paths, whole disks and the home folder are unsupported.
+If a drive disconnects, the mapping stays saved. The scan reports partial
+coverage or preserves the previous report if no requested locations are available.
+Reconnect the disk, choose **Refresh** and scan again.
+
+Each custom path belongs to one tool. For example, if Codex owns `D:/AI` and
+Ollama owns `D:/AI/Models`, the Models subtree contributes only to Ollama.
+Nested locations for the same owner collapse into the parent. Hard links
+contribute to the first measured location once per AI scan. Separate single-tool
+scans have independent accounting. Use **All AI tools** for a combined total.
+The first scan with the new accounting starts a fresh growth reference.
 
 Known roots include supported local overrides for `CODEX_HOME`, `CLAUDE_CONFIG_DIR`
-and `OD_DATA_DIR` when visible to Roomit. Use a folder scan for other custom
-locations. An installed tool can have no known data yet.
+and `OD_DATA_DIR` when visible to Roomit. Linking a folder measures its files
+without changing where the AI application writes its data.
 
 The Windows storage preview adds **Local data by type** to the Codex and Claude
 Code cards. It counts file lengths within the tool's detected roots. Known

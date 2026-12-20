@@ -2,7 +2,7 @@ use crate::{computer, development, exclusions, workspaces, ScanRegistry};
 use roomit_core::Exclusions;
 use serde::Serialize;
 use std::{
-    collections::{BTreeSet, HashSet}, fs, io, path::{Path, PathBuf},
+    collections::{BTreeSet, HashSet}, fs, path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant},
 };
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -37,37 +37,7 @@ struct Scan<'a> {
     report: Report,
 }
 
-fn protected(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & (0x400 | 4) != 0
-    }
-    #[cfg(not(windows))]
-    { meta.is_symlink() }
-}
-
-// Only files with multiple names need a retained identity. Never read contents.
-fn measure(path: &Path, meta: &fs::Metadata, links: &mut HashSet<(u64,u64)>) -> io::Result<Option<u64>> {
-    #[cfg(windows)]
-    let (size, count, volume, id) = {
-        use std::os::windows::fs::OpenOptionsExt;
-        let file = fs::OpenOptions::new().access_mode(0x80).custom_flags(0x00200000).open(path)?;
-        let info = winapi_util::file::information(&file)?;
-        if info.file_attributes() & (0x400 | 4) != 0 || info.file_size() != meta.len() {
-            return Err(io::Error::other("File changed"));
-        }
-        (info.file_size(), info.number_of_links(), info.volume_serial_number(), info.file_index())
-    };
-    #[cfg(unix)]
-    let (size, count, volume, id) = {
-        use std::os::unix::fs::MetadataExt;
-        let _ = path;
-        (meta.len(), meta.nlink(), meta.dev(), meta.ino())
-    };
-    if count > 1 && id == 0 { return Err(io::Error::other("Missing file identity")); }
-    Ok((count <= 1 || links.insert((volume, id))).then_some(size))
-}
+use crate::disk_usage::{measure, protected, directory};
 
 impl<'a> Scan<'a> {
     fn new(policy: &'a Exclusions, cancel: &'a AtomicBool) -> Self {
@@ -81,23 +51,8 @@ impl<'a> Scan<'a> {
         if self.cancel.load(Ordering::Relaxed) { Err("Measurement cancelled.".into()) } else { Ok(()) }
     }
 
-    // Skip missing optional locations. Reject redirections even in parent directories.
-    fn directory(&mut self, path: &Path) -> bool {
-        if !path.is_absolute() || path.parent().is_none() || self.policy.contains(path)
-            || path.to_string_lossy().starts_with(r"\\") || path.to_string_lossy().starts_with("//") || path.starts_with("/Network")
-            || path.components().any(|c| c == std::path::Component::ParentDir) { return false; }
-        for parent in path.ancestors().take_while(|p| p.parent().is_some()).collect::<Vec<_>>().into_iter().rev() {
-            match fs::symlink_metadata(parent) {
-                Ok(meta) if meta.is_dir() && !protected(&meta) => (),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
-                _ => { self.report.skipped += 1; return false; }
-            }
-        }
-        true
-    }
-
     fn add(&mut self, owner: &'static str, kind: &'static str, path: PathBuf) {
-        if !self.directory(&path) { return; }
+        if !directory(&path, self.policy, &mut self.report.skipped) { return; }
         let Some(path) = workspaces::local_path(&path, self.policy) else {
             self.report.skipped += 1; return;
         };
@@ -108,7 +63,7 @@ impl<'a> Scan<'a> {
 
     fn studio(&mut self, base: &Path, kind: &'static str) {
         let google = base.join("Google");
-        if !self.directory(&google) { return; }
+        if !directory(&google, self.policy, &mut self.report.skipped) { return; }
         let Ok(entries) = fs::read_dir(google) else { self.report.skipped += 1; return };
         for entry in entries {
             let Ok(entry) = entry else {self.report.skipped += 1; continue};
@@ -203,8 +158,8 @@ impl<'a> Scan<'a> {
                         // A more specific root may already own this subtree.
                         if !self.roots.contains(&path) { stack.push(path); }
                     } else if meta.is_file() {
-                        match measure(&path, &meta, &mut self.links) {
-                            Ok(Some(size)) => bytes = bytes.saturating_add(size),
+                        match measure(&path, &meta, &mut self.links, false) {
+                            Ok(Some((size, _))) => bytes = bytes.saturating_add(size),
                             Ok(None) => self.report.duplicates += 1,
                             Err(_) => self.report.skipped += 1,
                         }

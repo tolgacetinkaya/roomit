@@ -67,7 +67,15 @@ export function groupReport(report: InspectionReport): GroupedReport {
         logicalBytes:root.logicalBytes, sizeComplete:root.sizeComplete, ruleId:"ai-data-root", reason:"Measured data in this tool's selected local folder."});
     }
   }
-  for (const item of topLevelFindings([...measuredRoots, ...report.findings])) {
+  // Scan roots have disjoint totals even when one folder contains another.
+  // Only ordinary findings include their descendants.
+  const visible = topLevelFindings([...measuredRoots, ...report.findings]);
+  const included = new Set(visible.map(item=>pathKey(item.path)));
+  for(const root of measuredRoots){
+    const key=pathKey(root.path);
+    if(!included.has(key)){visible.push(root);included.add(key);}
+  }
+  for (const item of visible) {
     let project: Project | undefined;
     for (let key = pathKey(item.path); key && !project; key = parentKey(key)) project = projects.get(key);
     const ai = item.category.startsWith("ai");

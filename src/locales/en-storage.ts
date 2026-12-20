@@ -44,7 +44,7 @@ export const storageCopy = {
   mapEmptyLevel: "No measured child items at this level.",
   mapEmpty: "Scan AI data folders to create your map.",
   byLocation: "Measured locations",
-  allTools: "All known AI data folders",
+  allTools: "Detected and linked AI folders",
   scan: "Scan scope",
   files: "files inspected across this scope",
   oneFile: "file inspected across this scope",

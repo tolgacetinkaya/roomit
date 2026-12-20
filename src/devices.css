@@ -1,0 +1,30 @@
+.workspace-live-heading .docker-switch {flex-wrap:wrap}
+.device-panel {container-type:inline-size}
+.device-panel .panel-heading {justify-content:space-between;margin-bottom:16px}
+.device-title .hint {display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+.device-actions {display:flex;flex-wrap:wrap;gap:8px}
+.device-panel summary {cursor:pointer;overflow-wrap:anywhere}
+.device-panel .device-row summary {
+  grid-template-columns:16px minmax(0,2.5fr) minmax(0,1fr) minmax(0,1.7fr) minmax(0,1.4fr) minmax(0,1.2fr);
+  gap:12px;padding-block:16px;
+}
+.device-panel .device-images summary {grid-template-columns:16px minmax(0,1fr) auto}
+.device-panel small {display:block;margin-top:4px;color:var(--muted);font-size:11px;line-height:1.4}
+.device-panel .device-running {color:var(--ink);font-weight:600}
+.device-running::before {content:"";display:inline-block;width:7px;height:7px;background:var(--chart-cpu);border-radius:50%;margin-right:6px}
+.device-metric {display:grid;align-content:start;text-align:right;gap:5px;font-variant-numeric:tabular-nums}
+.device-metric small {margin:0}
+.device-details {padding:12px 16px;background:var(--canvas);overflow-wrap:anywhere}
+.device-details>span {display:block;font-size:12px;color:var(--muted);margin-bottom:10px}
+.device-details>span:empty,.device-stats:empty {display:none}
+.device-stats {display:flex;gap:12px 36px;flex-wrap:wrap;margin-bottom:14px}
+.device-stats .device-metric {text-align:left}
+.device-details .device-location {grid-template-columns:minmax(0,1fr) auto;padding:10px 0 0}
+.device-panel .device-total {margin:8px 0 16px;font-variant-numeric:tabular-nums}
+.device-notes {font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px}
+@container (max-width:770px) {
+  .device-panel .device-row summary {grid-template-columns:16px repeat(4,minmax(0,1fr));gap:12px 8px}
+  .device-identity {grid-column:2/-1}
+  .device-identity+.device-metric {grid-column:2}
+  .device-row .device-metric {text-align:left;font-size:12px}
+}
