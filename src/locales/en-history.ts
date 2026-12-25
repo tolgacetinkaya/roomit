@@ -1,3 +1,5 @@
+import {macTelemetry,telemetryCopy} from "./en-telemetry.ts";
+
 export const historyCopy = {
   tab:"History",
   title:"AI resource history",
@@ -6,7 +8,7 @@ export const historyCopy = {
   period:"History range",
   range:{hour:"1 hour",day:"24 hours",week:"7 days"},
   step:{hour:"By minute",day:"By hour",week:"By day"},
-  metric:{cpu:"CPU",ram:"RAM",gpu:"GPU",download:"Download",upload:"Upload"},
+  metric:{cpu:"CPU",ram:"RAM",gpu:macTelemetry?"GPU estimate":"GPU",download:"Download",upload:"Upload"},
   unavailable:"Unavailable",
   average:"Average",
   peak:"Peak",
@@ -19,7 +21,9 @@ export const historyCopy = {
   empty:"No samples in this range. History starts when Roomit observes activity.",
   explain:"How measurements work",
   method:"Roomit keeps eight days of local minute summaries. It records only while the live sampler runs. The current interval is still in progress. Averages use measured samples only.",
-  coverage:"CPU uses device capacity. RAM sums resident memory and can include shared pages. GPU tracks measured AI activity. Download and upload show observed TCP rates and may miss short connections and other traffic.",
+  coverage:"CPU uses device capacity. RAM sums resident memory and can include shared pages. "+
+    (macTelemetry?"GPU · "+telemetryCopy.macGpu:"GPU tracks measured AI activity.")+
+    " "+telemetryCopy.tcpHint,
   partialNote:"Partial readings cover only some processes, counters or samples. The fraction shows how many samples had a reading.",
   legend:"Select a bar to inspect an interval. Solid bars show averages, lighter tips show peaks. Gaps mean no reading.",
   readings:(n:number)=>n.toLocaleString("en-US")+(n===1?" sample":" samples"),

@@ -19,7 +19,7 @@ for(const record of build.files){
 const archive=`Roomit-${version}-macos-arm64.app.tar.gz`;
 const signature=fs.readFileSync(path.join(directory,archive+'.sig'),'utf8').trim();
 if(!Buffer.from(signature,'base64').toString('utf8').includes('signature'))throw Error('Missing updater signature.');
-const notes=notarized?'Apple Silicon release. Signed with Developer ID and notarized by Apple. Install in Applications. Updates require confirmation.':'Apple Silicon Mac test build. Install in Applications. Updates require confirmation. Try per-tool soft budgets, observed TCP traffic and experimental Apple GPU readings in Live resources. This test app is ad-hoc signed and not Apple notarized.';
+const notes=notarized?'Apple Silicon release. Signed with Developer ID and notarized by Apple. Install in Applications. Updates require confirmation.':'Apple Silicon Mac test build. Install in Applications. Updates require confirmation. Try AI resource history, storage spikes and linked Codex and Claude Code agents. Apple GPU readings are estimates. Network rates cover observed TCP connections. This test app is ad-hoc signed and not Apple notarized.';
 const manifest={version,notes,pub_date:new Date().toISOString(),platforms:{'darwin-aarch64':{signature,url:`https://github.com/tolgacetinkaya/roomit/releases/download/${tag}/${archive}`}}};
 fs.writeFileSync(path.join(directory,'latest-macos.json'),JSON.stringify(manifest,null,2)+'\n');
 const files=[`Roomit-${version}-macos-arm64.dmg`,archive,archive+'.sig','latest-macos.json','Roomit-build.json','READ-ME-FIRST.md'];
