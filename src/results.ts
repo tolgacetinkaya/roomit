@@ -8,6 +8,7 @@ import { revealActions, revealShortcut } from "./reveal";
 import { renderSizeBrowser } from "./size-browser";
 import {storageCopy} from "./locales/en-storage";
 import {sessionPanel} from "./session-panel";
+import {spikePanel} from "./spike-panel";
 import {coverageCopy} from "./locales/en-coverage";
 import {scanNotes} from "./scan-notes";
 import { renderStorageMap, storageSummary } from "./storage-map";
@@ -303,6 +304,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
     const overview = node("div", "", "ai-map-overview");
     overview.append(storageSummary(grouped, report, undefined, true));
     container.append(overview);
+    if (report.scope==="ai") container.append(spikePanel(report));
     if (grouped.ai.length) {
       const visible = sortGroups(filterGroups(grouped.ai, query), sort);
       const locations = node("section", "", "panel map-locations");

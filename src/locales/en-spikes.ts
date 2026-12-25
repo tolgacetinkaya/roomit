@@ -1,0 +1,18 @@
+export const spikeCopy = {
+  title:"AI storage spikes",
+  threshold:"Flag increases of at least",
+  first:"Repeat this scan with the same locations and exclusions to compare growth.",
+  partial:"A complete scan is needed to compare storage.",
+  none:"No increases reached the threshold.",
+  net:"Net change",
+  tools:"Tool total",
+  peak:"Largest increase",
+  roots:"Changed folders",
+  projects:"Session growth by project",
+  missing:"No comparable project session growth for this tool.",
+  unmatched:"Unmatched sessions",
+  shared:"Shared sessions",
+  note:"The threshold applies to each tool, scanned folder and project’s sessions. These views overlap. Logical sizes do not measure recoverable space.",
+  more:"Show more",
+  toolsCount:(count:number)=>count===1?"1 tool":count.toLocaleString()+" tools",
+};

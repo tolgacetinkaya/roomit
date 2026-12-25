@@ -14,8 +14,9 @@ import maximize from "@phosphor-icons/core/assets/regular/square.svg";
 import restore from "@phosphor-icons/core/assets/regular/copy-simple.svg";
 import close from "@phosphor-icons/core/assets/regular/x.svg";
 import plus from "@phosphor-icons/core/assets/regular/plus.svg";
+import history from "@phosphor-icons/core/assets/regular/chart-bar.svg";
 
-const icons = { overview, project, ai, folder, disk, computer, details, shield, arrow, file, sidebar, minimize, maximize, restore, close, plus };
+const icons = { overview, project, ai, folder, disk, computer, details, shield, arrow, file, sidebar, minimize, maximize, restore, close, plus, history };
 export type IconName = keyof typeof icons;
 export function icon(name: IconName, className = "ui-icon"): HTMLImageElement {
   const image = document.createElement("img"); image.src = icons[name]; image.alt = "";

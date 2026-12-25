@@ -1,10 +1,48 @@
-# Live resource charts and RAM breakdown — 0.4.0
+# Live resources
+
+## AI resource history
+
+Open **Live resources → History**. Select all recognized AI tools or a
+previously observed tool. No storage scan is required. Choose **1 hour**
+for minute bars, **24 hours** for hourly bars or **7 days** for local
+calendar days. Each range includes the current, unfinished interval.
+Repeated hours are identified by their UTC offset in the interval picker.
+
+Select a bar or use the picker to read the average and peak across all five
+rows for that interval. Choose **Full range** to return to the overview.
+Each observed sample has equal weight, including measured zeroes. Missing
+values do not enter the average. Partial results can reflect missing samples
+or incomplete process coverage. The graph refreshes about every 15 seconds
+while measurements arrive.
+
+- CPU and resident RAM sum recognized AI processes. CPU is a percentage
+  of device capacity. Shared RAM can count more than once.
+- GPU uses the live sampler's tool or combined AI reading. Peaks for
+  separate processes or devices are never added together.
+- Download and upload show observed TCP rates. They exclude unrelated
+  device traffic and can miss connections. They are not total bytes transferred.
+
+The desktop app saves minute summaries while its live sampler runs.
+Control Center, My tools and Live resources (except Docker) request samples.
+Enabled resource alerts can also request samples in other visible views.
+Pausing monitoring, hiding the document or closing Roomit stops new samples.
+An individual tool has no entries while it is absent. There is no background
+service or reconstruction of missing periods.
+
+Roomit keeps eight days of summaries in a local SQLite database under
+`resource-history` in the app's local data directory. It prunes expired
+rows when the store is used. Only tool IDs, timestamps and aggregate
+statistics are stored. No process names, PIDs, project paths or network
+addresses are saved here. History survives restart and is independent
+of saved storage scans.
+
+## Two-minute live charts
 
 CPU, RAM and AI GPU cards share a 120-second time axis and fixed 0–100% scale.
 Visible resource views poll sequentially at roughly two-second intervals. The
 history contains real returned sample timestamps; no generated points, smoothing,
 interpolated pauses or prefilled curve is used in production. The buffer is
-bounded to 121 entries and to the last 120 seconds. History stays in memory and
+bounded to 121 entries and to the last 120 seconds. This buffer stays in memory and
 does not survive app restart. Switching between resource views retains it.
 
 Each chart has an accessible text description with the actual point count and

@@ -54,7 +54,16 @@ export interface SessionGroup {
   count: number;
   largestPath: string | null;
 }
+export interface SessionAgent {
+  thread:string;
+  bytes:string|null;
+  delta:string|null;
+  count:number;
+  largestPath:string|null;
+  children:number;
+}
 export interface SessionFamily {
+  treeId?:number;
   thread: string | null;
   parentMeasured: boolean;
   descendants: number;
@@ -76,11 +85,12 @@ export interface SessionInsights {
   removed:string;
   groups:SessionGroup[];
 }
+export interface ComparedRoot { tool:string; path:string; before:string; after:string }
 export interface ScanPoint { atMs:number; bytes:string; tools:Record<string,string> }
 export interface InspectionReport {
   modelGroups?: {bytes:string;paths:string[]}[] | null;
   skippedModels?: number;
-  growth?: {timeline?:ScanPoint[]; previousMs:number|null; netBytes?:string|null; sessions?:SessionInsights|null; note:string; changes:{ label:string; location:string; delta:string }[]} | null;
+  growth?: {aiRoots?:ComparedRoot[]|null; timeline?:ScanPoint[]; previousMs:number|null; netBytes?:string|null; sessions?:SessionInsights|null; note:string; changes:{ label:string; location:string; delta:string }[]} | null;
   breakdown?: Record<string, import("./storage-insights").ToolStorage>;
   root: string;
   scope: "recursive" | "computer" | "disk" | "ai";

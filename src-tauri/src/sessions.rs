@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 
+pub(crate) mod agents;
 pub(crate) mod family;
 mod history;
 mod index;
@@ -131,16 +132,14 @@ fn summarize(db: &Connection, previous: Option<(i64,u64)>, mut summary: Insights
         group.count += 1;
         if active.as_ref().is_none_or(|current|current.key!=key) {
             if let Some(done) = active.take() { done.finish(db)?; }
-            let mut next = family::Aggregate::default();
-            next.key = key.clone();
-            active = Some(next);
+            active = Some(family::Aggregate::new(key.clone(),summary.files));
             group.families += 1;
         }
         if group.largest.as_ref().is_none_or(|(n,_)|*n<size) {
             group.largest = Some((size,path.clone()));
         }
         if let Some(current) = &mut active {
-            current.add(row.get(4)?,path,size,(slot.is_some() && same).then_some(delta));
+            current.add(db,row.get(4)?,path,size,(slot.is_some() && same).then_some(delta))?;
         }
         if slot.is_some() {
             added += size.saturating_sub(before);
@@ -180,6 +179,7 @@ fn summarize(db: &Connection, previous: Option<(i64,u64)>, mut summary: Insights
     let mut groups:Vec<_>=totals.into_iter().collect();
     groups.sort_by(|(_,a),(_,b)|b.delta.cmp(&a.delta).then(b.bytes.cmp(&a.bytes)));
     family::save(db,&groups)?;
+    agents::save(db)?;
     summary.groups=groups.into_iter().enumerate().map(|(page,(key,g))|{
         let (tool,owner)=unpack(&key)?;
         Ok(Group{tool,owner,bytes:g.bytes.to_string(),

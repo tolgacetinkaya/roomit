@@ -1,5 +1,13 @@
 export const sessionCopy = {
   title: "AI sessions by project",
+  explorer: "Agent & sub-agent explorer",
+  ownSize: "The group total includes all measured files. Each agent below shows only its own files and their change.",
+  main: "Main agent",
+  subagent: "Sub-agent",
+  children: (n:number) => n.toLocaleString()+" direct "+(n===1?"sub-agent":"sub-agents"),
+  notMeasured: "Not measured",
+  missingAgent: "Linked by local metadata. No file was measured for this agent in this project.",
+  agentRange: (from:number,to:number,total:number) => `${from.toLocaleString()}–${to.toLocaleString()} of ${total.toLocaleString()} direct sub-agents`,
   all: "All tools",
   filter: "Filter sessions by tool",
   tools: {codex:"Codex", "claude-code":"Claude Code", gemini:"Gemini CLI", opencode:"OpenCode", shared:"Shared files"} as Record<string,string>,

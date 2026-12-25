@@ -28,6 +28,18 @@
 .session-panel .session-family[open] > summary::before { content:"−"; }
 .session-panel .session-family > summary > strong { font-size:1em; }
 .session-panel .session-family small { color:var(--muted); }
+.session-family h4 { margin-block:8px; }
+.agent-branch { min-width:0; }
+.agent-indent { margin-inline-start:clamp(4px,1vw,16px); padding-inline-start:clamp(4px,1vw,14px); border-inline-start:1px solid var(--line); }
+.agent-row > summary { cursor:pointer; padding-block:9px; border-block-start:1px solid var(--line); }
+.agent-row > summary::before { content:"›"; color:var(--muted); }
+.agent-row[open] > summary::before { transform:rotate(90deg); }
+.session-panel .agent-row > summary > strong { font-size:1em; }
+.agent-branch .hint:empty, .session-panel .session-line[hidden] { display:none; }
+.agent-row > .report-path { margin-block:6px; }
+.agent-row > .reveal-actions { margin-block:8px; }
+.session-family > .reveal-actions:has(small) { flex-wrap:wrap; gap:8px; }
+.session-family > .reveal-actions small { overflow-wrap:anywhere; }
 .session-panel .report-path { overflow-wrap:anywhere; }
 .session-panel > .session-line + p { margin-block:4px 10px; }
 @media(max-width:860px) { .session-panel .size-track {display:none;} }

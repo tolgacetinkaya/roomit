@@ -21,6 +21,8 @@ import {renderResourceCards,memoryText} from "./resource-cards";
 import {installAlerts} from "./alert-panel";
 import {installBudgets, type BudgetRow} from "./budget-panel";
 import {installAgentInsights} from "./agent-insights";
+import {historyPanel} from "./history-panel";
+import {historyCopy} from "./locales/en-history";
 import {macTelemetry,telemetryCopy} from "./locales/en-telemetry";
 import "./resources.css";
 import { revealActions } from "./reveal";
@@ -92,7 +94,8 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   const docker=dockerPanel();
   const editors=idePanel(scanBlocked,setEditorBusy);
   const devices=devicePanel(scanBlocked,setEditorBusy);
-  let resourceView:"apps"|"docker"|"editors"|"devices"="apps";
+  const trends=historyPanel(toolNames);
+  let resourceView:"apps"|"docker"|"editors"|"devices"|"history"="apps";
   const showingDevices=()=>current==="activity"&&resourceView==="devices";
   const showingDocker=()=>current==="activity"&&resourceView==="docker";
   const syncDocker=()=>docker.update(showingDocker()&&!document.hidden,paused);
@@ -118,6 +121,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       if(at>(history[history.length-1]?.at||0)){
         const point={at,cpu:validPercent(snapshot.cpuPercent),ram:ram?.usedPercent??null,gpu:gpu&&(gpu.status==="measured"||gpu.status==="partial")?validPercent(gpu.percent):null,gpuPartial:gpu?.status==="partial",breakBefore:pendingBreak};
         history=recordUsage(history,point);
+        if(current==="activity"&&resourceView==="history")trends.sample();
         alerts.sample(point);
         pendingBreak=false;
       }
@@ -344,10 +348,10 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     if(current==="activity"){
       const views=el("div","","view-switch docker-switch");
       views.setAttribute("role","group");views.setAttribute("aria-label",dockerCopy.views);
-      for(const [view,text] of [["apps",dockerCopy.apps],["docker",dockerCopy.docker],["editors",ideCopy.tab],["devices",deviceCopy.tab]] as const){
+      for(const [view,text] of [["apps",dockerCopy.apps],["history",historyCopy.tab],["docker",dockerCopy.docker],["editors",ideCopy.tab],["devices",deviceCopy.tab]] as const){
         const tab=document.createElement("button");tab.type="button";tab.className="secondary";
         tab.setAttribute("aria-pressed",String(resourceView===view));
-        tab.append(view==="docker"?toolLogo("docker",16):icon(view==="apps"?"overview":view==="devices"?"computer":"project"));
+        tab.append(view==="docker"?toolLogo("docker",16):icon(view==="history"?"history":view==="apps"?"overview":view==="devices"?"computer":"project"));
         tab.append(text);
         tab.onclick=()=>{
           if(resourceView===view)return;
@@ -359,6 +363,11 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
         views.append(tab);
       }
       liveHeader.prepend(views);
+      if(resourceView==="history"){
+        label.remove();
+        container.append(liveHeader,trends.element);
+        trends.open();updateLive();return;
+      }
       if(showingDevices()){
         container.append(liveHeader,devices.element);updateLive();return;
       }

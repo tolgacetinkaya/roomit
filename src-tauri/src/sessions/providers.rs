@@ -150,11 +150,14 @@ pub(super) fn assign(db:&Connection,tool:&str,root:&Path,job:&Analysis)->rusqlit
         // Only Claude's layout proves a parent relationship. Gemini files with
         // identical stems can be independent records in different formats.
         let thread=path.file_stem().and_then(|s|s.to_str()).filter(|s|claude && family::valid(s));
-        let parent=if claude && parts.clone().count()==3 {
+        let nested=claude && parts.clone().count()==3;
+        let parent=if nested {
             parts.next().and_then(|s|s.to_str()).filter(|s|family::valid(s))
         } else {thread};
         let owner=parent.and_then(|id|folder.by_session.get(id)).unwrap_or(&folder.fallback);
-        update.execute(params![row.get::<_,String>(0)?,owner,thread,parent,bucket])?;
+        // An invalid child ID or a self-link must not be counted as the parent.
+        let family=parent.filter(|id| !nested || thread.is_some_and(|child|child!=*id));
+        update.execute(params![row.get::<_,String>(0)?,owner,thread,family,bucket])?;
     }
     Ok(())
 }

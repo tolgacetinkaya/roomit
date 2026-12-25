@@ -14,12 +14,22 @@ pub struct Growth {
     #[serde(default)]
     pub net_bytes: Option<String>,
     #[serde(default)]
+    pub ai_roots: Option<Vec<RootComparison>>,
+    #[serde(default)]
     pub sessions: Option<crate::sessions::Insights>,
     pub changes: Vec<Change>,
     pub note: String,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Change { pub label: String, pub location: String, pub delta: String }
+
+#[derive(Serialize, Deserialize)]
+pub struct RootComparison {
+    tool: String,
+    path: String,
+    before: String,
+    after: String,
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,6 +136,32 @@ impl Summary {
         Ok(data)
     }
 }
+// AI scans partition nested locations and hard links before summing roots.
+// Folder, dependency and category rows overlap those roots and cannot be added.
+fn compare_roots(previous: &Summary, current: &Summary, owners: &BTreeMap<PathBuf, String>)
+    -> Option<Vec<RootComparison>> {
+    if !previous.complete || !current.complete || owners.is_empty() { return None; }
+    let mut rows = Vec::new();
+    let (mut before, mut after) = (0u64, 0u64);
+    for (path, tool) in owners {
+        let key = format!("root|{}", path_key(path));
+        let (old, new) = match (previous.items.get(&key), current.items.get(&key)) {
+            // An excluded root stays registered but has no measurements in either scan.
+            (None, None) => continue,
+            (Some(old), Some(new)) => (old, new),
+            _ => return None,
+        };
+        if !old.complete || !new.complete { return None; }
+        before = before.checked_add(old.bytes)?;
+        after = after.checked_add(new.bytes)?;
+        rows.push(RootComparison {
+            tool: tool.clone(), path: new.location.clone(),
+            before: old.bytes.to_string(), after: new.bytes.to_string(),
+        });
+    }
+    (!rows.is_empty() && Some(before) == previous.total && Some(after) == current.total).then_some(rows)
+}
+
 fn difference(previous:&Summary, current:&Summary)->Vec<Change>{
     // Changing classification rules must not look like files growing or shrinking.
     let comparable = |key: &str| !key.starts_with("tool:") || previous.category_version == current.category_version;
@@ -190,6 +226,9 @@ pub fn compare(saved:&SavedScanStore, index:&IndexSnapshot, report:&DesktopRepor
                 output.previous_ms=Some(at);
                 output.changes=difference(&old,&current);
                 if current.complete && old.complete {
+                    if report.report.scope == "ai" && at < report.scanned_at_ms {
+                        output.ai_roots = compare_roots(&old, &current, &report.ai_root_owners);
+                    }
                     output.net_bytes = current.total.zip(old.total)
                         .map(|(now, before)| (i128::from(now) - i128::from(before)).to_string());
                 } else {
@@ -224,6 +263,35 @@ pub fn compare(saved:&SavedScanStore, index:&IndexSnapshot, report:&DesktopRepor
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn comparable_ai_roots_exclude_overlapping_evidence_and_require_full_coverage() {
+        let owners = BTreeMap::from([
+            (PathBuf::from("ai"), "Codex".into()),
+            (PathBuf::from("ai/models"), "Ollama".into()),
+            (PathBuf::from("excluded"), "Claude Code".into()),
+        ]);
+        let sample = |n| {
+            let mut s = Summary { complete: true, total: Some(n + 10), ..Default::default() };
+            s.add("root","ai","Scan location",n,true);
+            s.add("root","ai/models","Scan location",10,true);
+            s.add("directory","ai/log","Folder",n,true);
+            s
+        };
+        let old = sample(0);
+        let mut new = sample(9_007_199_254_740_993);
+        let rows = compare_roots(&old,&new,&owners).unwrap();
+        assert_eq!(rows.len(),2);
+        assert_eq!(rows[0].before,"0");
+        assert_eq!(rows[0].after,"9007199254740993");
+        new.total = Some(9);
+        assert!(compare_roots(&old,&new,&owners).is_none());
+        new = sample(0);
+        new.items.remove("root|ai");
+        assert!(compare_roots(&old,&new,&owners).is_none());
+        new = sample(0);
+        new.complete = false;
+        assert!(compare_roots(&old,&new,&owners).is_none());
+    }
     #[test]
     fn daily_history_has_exact_totals_and_only_complete_tool_measurements() {
         let mut current = Summary { complete:true, category_version:1, total:Some(u64::MAX), ..Default::default() };

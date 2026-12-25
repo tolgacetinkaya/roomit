@@ -100,7 +100,16 @@ fn four_tools_share_a_project_and_keep_database_records_out_of_file_totals() {
             ai_tool_id:None,project_git:Default::default()};
         r.growth=Some(growth::compare(&store,&snapshot,&r,"all",Some(Analysis{policy:&policy,cancel:Arc::default()})).unwrap());
         store.save(&mut snapshot,&r).unwrap();
-        let result=store.load().unwrap().unwrap().0.growth.unwrap().sessions.unwrap();
+        let growth=store.load().unwrap().unwrap().0.growth.unwrap();
+        if time == 10 {
+            assert!(growth.ai_roots.is_none());
+        } else {
+            let roots = serde_json::to_value(growth.ai_roots.unwrap()).unwrap();
+            let claude = roots.as_array().unwrap().iter().find(|r| r["tool"]=="Claude Code").unwrap();
+            let bytes = |key: &str| claude[key].as_str().unwrap().parse::<u64>().unwrap();
+            assert_eq!(bytes("after") - bytes("before"), 7);
+        }
+        let result=growth.sessions.unwrap();
         let db=Connection::open(&snapshot.database).unwrap();
         let matched=|id:&str|result.groups.iter().find(|g|g.tool==id && g.owner==project(project_dir.to_str().unwrap())).unwrap();
         assert_eq!(matched("codex").bytes,"9");
@@ -109,6 +118,17 @@ fn four_tools_share_a_project_and_keep_database_records_out_of_file_totals() {
         let family=family::page(&db,c.page,0).unwrap();
         assert!(family[0].parent_measured);
         assert_eq!(family[0].descendants,1);
+        let tree=family[0].tree_id.unwrap();
+        let parent=agents::page(&db,tree,None,0).unwrap().pop().unwrap();
+        assert_eq!(parent.thread,"parent");
+        assert_eq!(parent.children,1);
+        assert_eq!(parent.bytes.as_deref(),Some("10"));
+        let leaf=agents::page(&db,tree,Some("parent"),0).unwrap().pop().unwrap();
+        assert_eq!(leaf.thread,"agent-one");
+        assert_eq!(leaf.children,0);
+        assert_eq!(leaf.bytes.as_deref(),if time==10 {Some("11")} else {Some("18")});
+        assert_eq!(leaf.delta.as_deref(),if time==10 {None} else {Some("7")});
+        assert!(family::page(&db,matched("codex").page,0).unwrap()[0].tree_id.is_none());
         assert_eq!(matched("gemini").bytes,"25");
         assert_eq!(matched("gemini").families,2);
         assert_eq!(matched("opencode").families,1);
@@ -171,6 +191,7 @@ fn parent_rollup_scales_and_never_inherits_a_different_project() {
     history::replace(&db,"app",1).unwrap();
     db.execute("UPDATE measured SET bytes='10'",[]).unwrap();
     db.execute("INSERT INTO measured VALUES('other','1','file',?1,1,'other','0',0)",[project("two").encode().unwrap()]).unwrap();
+    db.execute("INSERT INTO edges SELECT source,thread,family FROM measured WHERE family!=thread",[]).unwrap();
     let result=summarize(&db,history::previous(&db,"app").unwrap(),Insights::default()).unwrap();
     assert_eq!(result.groups.len(),2);
     let first=family::page(&db,0,0).unwrap();
@@ -179,7 +200,15 @@ fn parent_rollup_scales_and_never_inherits_a_different_project() {
     assert_eq!(first[0].delta.as_deref(),Some("4788"));
     assert_eq!(first[0].descendants,2393);
     assert!(first[0].parent_measured);
-    assert!(!family::page(&db,1,0).unwrap()[0].parent_measured);
+    let other=family::page(&db,1,0).unwrap().pop().unwrap();
+    assert!(!other.parent_measured);
+    assert_ne!(other.tree_id,first[0].tree_id);
+    let root=agents::page(&db,other.tree_id.unwrap(),None,0).unwrap().pop().unwrap();
+    assert_eq!((root.count,root.children,root.bytes,root.largest_path),(0,1,None,None));
+    let root=agents::page(&db,first[0].tree_id.unwrap(),None,0).unwrap().pop().unwrap();
+    assert_eq!((root.count,root.children),(1,2393));
+    assert_eq!(root.bytes.as_deref(),Some("10"));
+    assert_eq!(root.delta.as_deref(),Some("2"));
 }
 
 #[test]
@@ -188,12 +217,12 @@ fn indexes_prove_parentage_and_cycles_never_create_groups() {
     scratch(&db);
     let policy = Exclusions::new(&[],false);
     let job = Analysis{policy:&policy,cancel:Arc::default()};
-    assert!(family::links(&db,&db,&job).is_err());
+    assert!(family::links(&db,&db,"0:0",&job).is_err());
     db.execute_batch("CREATE TABLE thread_spawn_edges(child_thread_id TEXT,parent_thread_id TEXT);
         INSERT INTO thread_spawn_edges VALUES ('a','b'),('b','c'),('x','y'),('y','x')").unwrap();
-    family::links(&db,&db,&job).unwrap();
-    assert_eq!(family::ancestor(&db,"a").unwrap().as_deref(),Some("c"));
-    assert_eq!(family::ancestor(&db,"x").unwrap(),None);
+    family::links(&db,&db,"0:0",&job).unwrap();
+    assert_eq!(family::ancestor(&db,"0:0","a").unwrap().as_deref(),Some("c"));
+    assert_eq!(family::ancestor(&db,"0:0","x").unwrap(),None);
 }
 
 #[test]
@@ -376,7 +405,12 @@ fn over_one_hundred_thousand_files_and_edges_survive_paging_and_rescan() {
         assert_eq!(result.groups.len(),1);
         assert_eq!(result.groups[0].families,50002);
         assert_eq!(result.bytes,(100003*time).to_string());
-        assert_eq!(family::page(&db,0,0).unwrap()[0].descendants,50002);
+        let family=family::page(&db,0,0).unwrap().into_iter().next().unwrap();
+        assert_eq!(family.descendants,50002);
+        let tree=family.tree_id.unwrap();
+        assert_eq!(agents::page(&db,tree,None,0).unwrap()[0].children,50002);
+        assert_eq!(agents::page(&db,tree,Some("common"),0).unwrap().len(),10);
+        assert_eq!(agents::page(&db,tree,Some("common"),50000).unwrap().len(),2);
         assert_eq!(family::page(&db,0,50000).unwrap().len(),2);
         if time==2 {
             assert_eq!(result.previous_ms,Some(1));
@@ -386,4 +420,113 @@ fn over_one_hundred_thousand_files_and_edges_survive_paging_and_rescan() {
         drop(db);
         before=Some(index);
     }
+}
+
+#[test]
+fn explorer_preserves_direct_edges_and_unmeasured_ancestors_per_source() {
+    let db = Connection::open_in_memory().unwrap();
+    scratch(&db);
+    let owner = project("app").encode().unwrap();
+    db.execute_batch("INSERT INTO edges VALUES
+        ('first','worker','missing'),('first','missing','root'),
+        ('first','other','root'),('second','worker','root')").unwrap();
+    for (id,source,thread,bytes) in [
+        ("report","first","worker","21"), ("backup","first","worker","4"),
+        ("entry","first","root","9"), ("another","first","other","3"),
+        ("alias","second","worker","1"),
+    ] {
+        db.execute("INSERT INTO measured VALUES(?1,?2,?1,?3,?4,?5,'root',0)",
+            params![id,bytes,owner,source,thread]).unwrap();
+    }
+    history::replace(&db,"app",5).unwrap();
+    db.execute("UPDATE measured SET bytes='18' WHERE identity='report'",[]).unwrap();
+    let result=summarize(&db,history::previous(&db,"app").unwrap(),Insights::default()).unwrap();
+    assert_eq!(result.groups[0].families,2);
+    let families=family::page(&db,0,0).unwrap();
+    let tree=families[1].tree_id.unwrap();
+    let root=agents::page(&db,tree,None,0).unwrap().pop().unwrap();
+    assert_eq!(root.thread,"root");
+    assert_eq!(root.children,2);
+    assert_eq!(root.bytes.as_deref(),Some("9"));
+    let children=agents::page(&db,tree,Some("root"),0).unwrap();
+    assert_eq!(children.len(),2);
+    assert_eq!(children[0].thread,"other");
+    let gap=&children[1];
+    assert_eq!(gap.thread,"missing");
+    assert_eq!(gap.children,1);
+    assert_eq!(gap.count,0);
+    assert!(gap.largest_path.is_none() && gap.bytes.is_none() && gap.delta.is_none());
+    let worker=agents::page(&db,tree,Some("missing"),0).unwrap().pop().unwrap();
+    assert_eq!(worker.thread,"worker");
+    assert_eq!(worker.children,0);
+    assert_eq!(worker.count,2);
+    assert_eq!(worker.bytes.as_deref(),Some("22"));
+    assert_eq!(worker.delta.as_deref(),Some("-3"));
+    assert_eq!(worker.largest_path.as_deref(),Some("report"));
+    let second=families[0].tree_id.unwrap();
+    assert_ne!(tree,second);
+    let worker=agents::page(&db,second,Some("root"),0).unwrap().pop().unwrap();
+    assert_eq!(worker.bytes.as_deref(),Some("1"));
+    assert!(agents::page(&db,second,Some("missing"),0).unwrap().is_empty());
+    assert!(agents::page(&db,tree,Some("bad/id"),0).is_err());
+}
+
+#[test]
+fn agent_pages_rank_by_change_then_size_and_keep_unknown_deltas_null() {
+    let db=Connection::open_in_memory().unwrap();
+    scratch(&db);
+    let owner=project("one").encode().unwrap();
+    for (thread,bytes) in [("new",0),("small",4),("large",20),("lost",8),("moved",4)] {
+        db.execute("INSERT INTO measured VALUES(?1,?2,?1,?3,'src',?1,'root',0)",
+            params![thread,bytes.to_string(),owner]).unwrap();
+    }
+    db.execute("INSERT INTO edges SELECT source,thread,family FROM measured",[]).unwrap();
+    history::replace(&db,"app",1).unwrap();
+    db.execute("UPDATE session_bytes SET owner=?1 WHERE identity='moved'",[project("other").encode().unwrap()]).unwrap();
+    db.execute_batch("UPDATE measured SET bytes=CASE identity WHEN 'new' THEN '3'
+        WHEN 'small' THEN '6' WHEN 'large' THEN '22' WHEN 'lost' THEN '0' ELSE '10' END").unwrap();
+    let result=summarize(&db,history::previous(&db,"app").unwrap(),Insights::default()).unwrap();
+    let group=result.groups.iter().find(|g| g.owner==project("one")).unwrap();
+    let tree=family::page(&db,group.page,0).unwrap()[0].tree_id.unwrap();
+    let page=agents::page(&db,tree,Some("root"),0).unwrap();
+    assert_eq!(page.iter().map(|m|m.thread.as_str()).collect::<Vec<_>>(),
+        vec!["new","large","small","lost","moved"]);
+    assert_eq!(page[3].delta.as_deref(),Some("-8"));
+    assert_eq!(page[3].bytes.as_deref(),Some("0"));
+    assert_eq!(page[4].delta,None);
+    let legacy:family::Family=serde_json::from_str(r#"{"thread":"root","parentMeasured":false,
+        "descendants":5,"count":5,"bytes":"41","delta":null,"largestPath":"large"}"#).unwrap();
+    assert_eq!(legacy.tree_id,None);
+}
+
+#[test]
+fn conflicting_codex_ids_do_not_assign_a_rollout_to_the_last_agent() {
+    let tmp=tempfile::tempdir().unwrap();
+    let root=dunce::canonicalize(tmp.path()).unwrap();
+    let sessions=root.join("sessions");
+    fs::create_dir(&sessions).unwrap();
+    let path=sessions.join("conflict.jsonl");
+    fs::write(&path,[0xff;3]).unwrap();
+    let mut writer=IndexWriter::new().unwrap();
+    writer.category_roots=vec![(root.clone(),"codex".into())];
+    writer.track_sessions=true;
+    let source=Connection::open(root.join("state_5.sqlite")).unwrap();
+    source.execute_batch("CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT);
+        CREATE TABLE thread_spawn_edges(child_thread_id TEXT,parent_thread_id TEXT);
+        INSERT INTO thread_spawn_edges VALUES('a','root'),('b','root')").unwrap();
+    source.execute("INSERT INTO threads VALUES('a',?1,NULL),('b',?1,NULL),('a',?1,NULL)",[path.to_str()]).unwrap();
+    drop(source);
+    roomit_core::scan_workspace_with_sink(&root,Default::default(),&AtomicBool::new(false),|_|{},&mut writer).unwrap();
+    let index=writer.finish("one".into()).unwrap();
+    let db=Connection::open(&index.database).unwrap();
+    let policy=Exclusions::new(&[],false);
+    let job=Analysis{policy:&policy,cancel:Arc::default()};
+    history::restore(&db,None,None).unwrap();
+    let mut summary=Insights::default();
+    index::collect(&db,&[("codex",&root)],&job,&mut summary).unwrap();
+    let result=summarize(&db,None,summary).unwrap();
+    assert_eq!(result.bytes,"3");
+    assert!(!result.metadata_missing);
+    let family=family::page(&db,0,0).unwrap().pop().unwrap();
+    assert!(family.tree_id.is_none() && family.thread.is_none());
 }

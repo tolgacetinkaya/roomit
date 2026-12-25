@@ -9,6 +9,7 @@ mod locations;
 mod disk_usage;
 mod inventory;
 mod monitor;
+mod resource_history;
 mod docker;
 mod gpu;
 mod updates;
@@ -104,6 +105,7 @@ async fn inspect_workspace(
     queries: tauri::State<'_, size_index::QueryRegistry>,
     exclusions: tauri::State<'_, exclusions::ExclusionStore>,
     saved: tauri::State<'_, saved_scan::SavedScanStore>,
+    history: tauri::State<'_, resource_history::Store>,
     watches: tauri::State<'_, watch::WatchRegistry>,
 ) -> Result<DesktopReport, String> {
     if !["folder", "computer", "disk", "ai"].contains(&mode.as_str()) { return Err("Invalid scan scope.".into()); }
@@ -119,6 +121,7 @@ async fn inspect_workspace(
     let config_dir = exclusions.directory();
     excluded_paths.push(config_dir.clone());
     excluded_paths.push(saved.directory.clone());
+    let history_dir = history.directory().to_owned();
     excluded_paths.extend(exclusions::automatic_paths().0);
     queries.cancel_all()?;
     let indexes = indexes.inner().clone();
@@ -144,6 +147,8 @@ async fn inspect_workspace(
             scope_key=serde_json::to_string(&("unique-ai-v1",scope_key,&plan.owners,&plan.blocked,&plan.unavailable))
                 .map_err(|e|e.to_string())?;
         }
+        // Internal writes must not invalidate comparisons or trigger stale scan warnings.
+        excluded_paths.push(history_dir);
         excluded_paths.extend(writer.directories_to_exclude());
         let watch_policy = watch::WatchPolicy { excluded_paths: excluded_paths.clone(), app_bundles: cfg!(target_os = "macos"), system_attributes: cfg!(windows) };
         // Arm before traversal: a mutation during a scan can already invalidate
@@ -258,18 +263,21 @@ async fn computer_scan_roots() -> Result<Vec<String>, String> {
 
 #[tauri::command]
 async fn load_last_scan(saved: tauri::State<'_, saved_scan::SavedScanStore>, indexes: tauri::State<'_, size_index::ResultIndexes>,
+    history: tauri::State<'_, resource_history::Store>,
     scans: tauri::State<'_, ScanRegistry>, exclusions: tauri::State<'_, exclusions::ExclusionStore>, watches: tauri::State<'_, watch::WatchRegistry>) -> Result<Option<DesktopReport>, String> {
     let saved = saved.inner().clone(); let indexes = indexes.inner().clone(); let scans = scans.inner().clone();
     let exclusions = exclusions.inner().clone(); let watches = watches.inner().clone();
+    let history_dir = history.directory().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
         let active = scans.0.lock().map_err(|_| "Could not read scan state.")?;
         if active.is_some() { return Err("Saved results cannot be loaded while scanning.".into()); }
         let Some((report, snapshot)) = saved.load()? else { return Ok(None) };
-        let policy = match &report.watch_policy { Some(policy) => policy.clone(), None => {
+        let mut policy = match &report.watch_policy { Some(policy) => policy.clone(), None => {
             let mut excluded_paths: Vec<PathBuf> = exclusions.paths()?.into_iter().map(PathBuf::from).collect();
             excluded_paths.extend(exclusions::automatic_paths().0); excluded_paths.push(exclusions.directory()); excluded_paths.push(saved.directory.clone());
             watch::WatchPolicy { excluded_paths, app_bundles: cfg!(target_os = "macos"), system_attributes: cfg!(windows) }
         } };
+        if !policy.excluded_paths.contains(&history_dir) { policy.excluded_paths.push(history_dir); }
         let roots = report.report.roots.iter().filter(|r| !matches!(r.status, roomit_core::RootStatus::Excluded | roomit_core::RootStatus::NotScanned | roomit_core::RootStatus::Failed))
             .map(|r| PathBuf::from(&r.path)).collect();
         let ai_storage = report.report.scope == "ai";
@@ -402,12 +410,15 @@ async fn discover_ai_tools() -> Result<inventory::Inventory, String> {
     tauri::async_runtime::spawn_blocking(inventory::discover).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn resource_snapshot(state: tauri::State<'_, monitor::Monitor>, include_devices: Option<bool>, store: tauri::State<'_, exclusions::ExclusionStore>) -> Result<budgets::Live, String> {
+async fn resource_snapshot(state: tauri::State<'_, monitor::Monitor>, include_devices: Option<bool>,
+    store: tauri::State<'_, exclusions::ExclusionStore>, history: tauri::State<'_, resource_history::Store>) -> Result<budgets::Live, String> {
     let state = state.inner().clone();
+    let history = history.inner().clone();
     let directory = store.directory();
     tauri::async_runtime::spawn_blocking(move || {
         let sample = state.0.lock().map_err(|_| "Could not read live monitoring state.")?
             .sample_with_devices(include_devices.unwrap_or(false));
+        history.record(&sample);
         Ok(budgets::live(sample, &directory))
     }).await.map_err(|e| e.to_string())?
 }
@@ -452,6 +463,7 @@ pub fn run() {
         .manage(archive::ArchiveStore::default())
         .setup(|app| {
             app.manage(exclusions::ExclusionStore::new(app.path().app_config_dir()?));
+            app.manage(resource_history::Store::new(app.path().app_local_data_dir()?));
             app.manage(saved_scan::SavedScanStore::new(app.path().app_local_data_dir()?.join("last-scan")));
             Ok(())
         })
@@ -460,7 +472,8 @@ pub fn run() {
             token_usage::token_usage, duplicate_packages::duplicate_packages,
             ide::ide_storage, docker::docker_stats, docker::docker_storage, docker::docker_inventory,
             worktrees::worktree_storage,
-            sessions::family::session_families, verify_models, cancel_verification, inspect_workspace, cancel_scan, computer_scan_roots, local_disks, reveal_path, query_size_entries, cancel_size_query, get_exclusions, change_exclusions, load_last_scan, watch_status, discover_projects, find_dependency_projects, check_project_dependencies, dependency_advisories::open_dependency_source, discover_ai_tools, resource_snapshot, map_children, archive::personal_folders, archive::scan_archive, archive::archive_page, updates::check_for_update, updates::install_release, updates::download_latest_portable])
+            sessions::agents::session_agents, sessions::family::session_families, resource_history::resource_history,
+            verify_models, cancel_verification, inspect_workspace, cancel_scan, computer_scan_roots, local_disks, reveal_path, query_size_entries, cancel_size_query, get_exclusions, change_exclusions, load_last_scan, watch_status, discover_projects, find_dependency_projects, check_project_dependencies, dependency_advisories::open_dependency_source, discover_ai_tools, resource_snapshot, map_children, archive::personal_folders, archive::scan_archive, archive::archive_page, updates::check_for_update, updates::install_release, updates::download_latest_portable])
         .run(tauri::generate_context!())
         .expect("Roomit could not start");
 }

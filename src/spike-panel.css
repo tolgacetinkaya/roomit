@@ -1,0 +1,14 @@
+.session-panel.spike-panel { padding:14px 18px; margin-block:12px; }
+.spike-panel.has-spikes { border-inline-start:3px solid var(--serigrafi-saffron); }
+.spike-panel label { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-inline-start:auto; font-size:.875rem; }
+.spike-panel label select { padding:6px 10px; }
+.spike-panel .hint { margin-block:6px; }
+.spike-tool > summary { cursor:pointer; border-top:1px solid var(--line); padding-block:10px; }
+.spike-tool > summary::before { content:"›"; color:var(--muted); }
+.spike-tool[open] > summary::before { transform:rotate(90deg); }
+.spike-tool > summary > span { font-weight:600; }
+.spike-tool > summary > span small { font-weight:400; }
+.spike-list { margin:12px 0; }
+.spike-list h4 { margin-block:6px; }
+.spike-list .session-tool > summary > strong { font-size:1em; }
+.spike-panel [hidden] { display:none; }

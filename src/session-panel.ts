@@ -1,6 +1,6 @@
 import { pathName } from "./groups";
 import { invoke } from "@tauri-apps/api/core";
-import { formatBytes, type SessionFamily, type SessionGroup, type SessionInsights } from "./report";
+import { formatBytes, type SessionAgent, type SessionFamily, type SessionGroup, type SessionInsights } from "./report";
 import { revealActions } from "./reveal";
 import { sessionCopy as copy } from "./locales/en-sessions";
 import { byProject, type SessionProject } from "./session-projects";
@@ -23,7 +23,7 @@ function label(group:Pick<SessionGroup,"owner">) {
     : owner.kind==="reclassified" ? copy.changed : copy[owner.kind];
 }
 
-function familyRow(item:SessionFamily, database:boolean) {
+function familyRow(item:SessionFamily, database:boolean, indexId:string) {
   const row=node("details","","session-family");
   row.dataset.revealOwner="";
   const line=node("summary","","session-line");
@@ -33,6 +33,18 @@ function familyRow(item:SessionFamily, database:boolean) {
   const change=item.delta!==null ? " · "+signed(BigInt(item.delta)) : "";
   line.append(node("strong",database ? copy.dbLabel : formatBytes(item.bytes)+change));
   row.append(line);
+  const treeId=item.treeId;
+  if(treeId && item.descendants && !database) {
+    const largest=revealActions([item.largestPath]);
+    largest.prepend(node("small",copy.largest+" · "+pathName(item.largestPath),"hint"));
+    row.append(largest);
+    row.ontoggle=()=>{
+      if(!row.open) return;
+      row.ontoggle=null;
+      agentTree(row,indexId,treeId);
+    };
+    return row;
+  }
   if(item.thread && item.thread!==name) row.append(node("p",item.thread,"report-path"));
   if(item.descendants && !item.parentMeasured) row.append(node("p",copy.outside,"hint"));
   if(!database) row.append(node("p",copy.files(item.count)+" · "+copy.largest,"hint"));
@@ -40,7 +52,8 @@ function familyRow(item:SessionFamily, database:boolean) {
   return row;
 }
 
-function addFamilies(row:HTMLDetailsElement, group:SessionGroup, indexId:string) {
+function pages<T>(row:HTMLElement, count:number, loadItems:(offset:number)=>Promise<T[]>,
+  render:(item:T)=>HTMLElement, range:typeof copy.range) {
   const list=node("div");
   const status=node("p","","hint");
   status.setAttribute("role","status");
@@ -54,29 +67,74 @@ function addFamilies(row:HTMLDetailsElement, group:SessionGroup, indexId:string)
   controls.append(previous,next,last,retry);
   async function load(offset:number) {
     previous.disabled=next.disabled=last.disabled=true;
+    controls.hidden=count<=pageSize;
     retry.hidden=true;
     status.textContent=copy.loading;
     try {
-      const items=await invoke<SessionFamily[]>("session_families",{indexId,project:group.page,offset});
+      const items=await loadItems(offset);
       if(!items.length) throw new Error();
-      list.replaceChildren(...items.map(item=>familyRow(item,group.tool==="opencode")));
+      if(!row.isConnected) return;
+      list.replaceChildren(...items.map(render));
       const end=offset+items.length;
-      status.textContent=copy.range(offset+1,end,group.families);
+      status.textContent=range(offset+1,end,count);
       previous.disabled=offset===0;
-      next.disabled=end>=group.families;
-      last.disabled=end>=group.families;
+      next.disabled=end>=count;
+      last.disabled=end>=count;
       previous.onclick=()=>void load(Math.max(0,offset-pageSize));
       next.onclick=()=>void load(end);
-      last.onclick=()=>void load(Math.floor((group.families-1)/pageSize)*pageSize);
-      controls.hidden=group.families<=pageSize;
+      last.onclick=()=>void load(Math.floor((count-1)/pageSize)*pageSize);
     } catch {
       status.textContent=copy.retry;
-      retry.hidden=false;
+      controls.hidden=retry.hidden=false;
       retry.onclick=()=>void load(offset);
     }
   }
   row.append(status,controls,list);
   void load(0);
+}
+
+function agentTree(container:HTMLDetailsElement,indexId:string,treeId:number) {
+  function branch(parent:string|null, count:number, depth:number) {
+    const list=node("div","","agent-branch");
+    if(depth>0 && depth<=4) list.classList.add("agent-indent");
+    pages(list,count,
+      offset=>invoke<SessionAgent[]>("session_agents",{indexId,treeId,parent,offset}),
+      item=>agent(item,depth),parent===null||count<=10?()=>"":copy.agentRange);
+    return list;
+  }
+
+  function agent(item:SessionAgent, depth:number) {
+    const row=node("details","","agent-row");
+    row.dataset.revealOwner="";
+    const line=node("summary","","session-line");
+    const title=depth===0?copy.main:copy.subagent;
+    line.append(node("span",title+" · "+item.thread.slice(-12)));
+    if(item.children) line.append(node("small",copy.children(item.children)));
+    const delta=item.delta===null?"":" · "+signed(BigInt(item.delta));
+    line.append(node("strong",item.bytes===null?copy.notMeasured:formatBytes(item.bytes)+delta));
+    row.append(line);
+    if(item.thread.length>12) row.append(node("p",item.thread,"report-path"));
+    if(item.largestPath) {
+      if(item.count>1) row.append(node("small",copy.files(item.count)+" · "+copy.largest,"hint"));
+      row.append(node("p",item.largestPath,"report-path"),revealActions([item.largestPath]));
+    } else row.append(node("p",copy.missingAgent,"hint"));
+    if(item.children) {
+      row.ontoggle=()=>{
+        if(!row.open) return;
+        row.ontoggle=null;
+        row.append(branch(item.thread,item.children,depth+1));
+      };
+    }
+    if(depth===0) row.open=true;
+    return row;
+  }
+  container.append(node("h4",copy.explorer),node("p",copy.ownSize,"hint"),branch(null,1,0));
+}
+
+export function addFamilies(row:HTMLDetailsElement,group:SessionGroup,indexId:string) {
+  pages(row,group.families,
+    offset=>invoke<SessionFamily[]>("session_families",{indexId,project:group.page,offset}),
+    item=>familyRow(item,group.tool==="opencode",indexId),copy.range);
 }
 
 function toolName(group:SessionGroup) {

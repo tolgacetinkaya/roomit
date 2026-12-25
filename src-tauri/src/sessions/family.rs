@@ -1,4 +1,4 @@
-use super::{Analysis, Totals};
+use super::{Analysis, Totals, agents};
 use crate::size_index::ResultIndexes;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -10,26 +10,26 @@ pub(super) fn valid(id: &str) -> bool {
 
 // Each database is a separate namespace. Unsupported schemas fall back to
 // individual measured files, never a guessed relationship based on timestamps.
-pub(super) fn links(db: &Connection, source: &Connection, job: &Analysis) -> rusqlite::Result<()> {
+pub(super) fn links(db: &Connection, source: &Connection, namespace: &str, job: &Analysis) -> rusqlite::Result<()> {
     let mut query = source.prepare("SELECT child_thread_id, parent_thread_id FROM thread_spawn_edges")?;
     let mut rows = query.query([])?;
-    let mut add = db.prepare("INSERT INTO edges VALUES(?1,?2)")?;
+    let mut add = db.prepare("INSERT INTO edges VALUES(?1,?2,?3)")?;
     while let Some(row) = rows.next()? {
         job.check()?;
         let child: String = row.get(0)?;
         let parent: String = row.get(1)?;
         if !valid(&child) || !valid(&parent) { return Err(rusqlite::Error::InvalidQuery); }
-        add.execute(params![child,parent])?;
+        add.execute(params![namespace,child,parent])?;
     }
     Ok(())
 }
 
-pub(super) fn ancestor(db: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
-    let mut lookup = db.prepare_cached("SELECT parent FROM edges WHERE child=?1")?;
+pub(super) fn ancestor(db: &Connection, namespace: &str, id: &str) -> rusqlite::Result<Option<String>> {
+    let mut lookup = db.prepare_cached("SELECT parent FROM edges WHERE source=?1 AND child=?2")?;
     let mut current = id.to_owned();
     // This guards malformed cycles and depth, independently of the number of files.
     for _ in 0..64 {
-        match lookup.query_row([&current], |row| row.get(0)).optional()? {
+        match lookup.query_row([namespace,&current], |row| row.get(0)).optional()? {
             Some(parent) => current = parent,
             None => return Ok(Some(current)),
         }
@@ -38,55 +38,92 @@ pub(super) fn ancestor(db: &Connection, id: &str) -> rusqlite::Result<Option<Str
 }
 
 #[derive(Default)]
-pub(super) struct Aggregate {
-    pub key: (String, Option<String>, String),
+struct Measurement {
     bytes: u64,
     delta: i128,
     comparable: bool,
-    last_thread: Option<String>,
-    parent_measured: bool,
-    descendants: usize,
     count: usize,
     largest: Option<(u64,String)>,
 }
 
-impl Aggregate {
-    // Rows arrive in member order, so a family with millions of children needs
-    // just one previous thread ID for an exact distinct count.
-    pub(super) fn add(&mut self, thread: Option<String>, path: String, bytes: u64, change: Option<i128>) {
-        if self.key.1.is_some() && thread.is_some() && thread != self.last_thread {
-            if thread.as_ref() == Some(&self.key.2) {
-                self.parent_measured = true;
-            } else {
-                self.descendants += 1;
-            }
-            self.last_thread = thread;
-        }
+impl Measurement {
+    fn add(&mut self, path: &str, bytes: u64, change: Option<i128>) {
         self.bytes += bytes;
         self.comparable = (self.count == 0 || self.comparable) && change.is_some();
         self.delta += change.unwrap_or_default();
         self.count += 1;
         if self.largest.as_ref().is_none_or(|(n,_)| *n < bytes) {
-            self.largest = Some((bytes,path));
+            self.largest = Some((bytes,path.to_owned()));
         }
     }
 
-    pub(super) fn finish(self, db: &Connection) -> rusqlite::Result<()> {
+    // Fixed-width keys sort unsigned sizes and signed changes outside SQLite's i64 range.
+    fn delta_key(&self) -> Option<String> {
+        self.comparable.then(|| format!("{:020}",self.delta + i128::from(u64::MAX)))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Aggregate {
+    pub key: (String, Option<String>, String),
+    tree: usize,
+    total: Measurement,
+    member: Option<(String, Measurement)>,
+    parent_measured: bool,
+    descendants: usize,
+}
+
+impl Aggregate {
+    pub(super) fn new(key: (String, Option<String>, String), tree: usize) -> Self {
+        // The first file ordinal is unique within this snapshot, even across identical IDs.
+        Self {key,tree,..Self::default()}
+    }
+
+    // Measured files arrive in thread order. Keep one member in memory for any fan-out.
+    pub(super) fn add(&mut self, db: &Connection, thread: Option<String>, path: String,
+        bytes: u64, change: Option<i128>) -> rusqlite::Result<()> {
+        self.total.add(&path,bytes,change);
+        if self.key.1.is_some() && let Some(id) = thread {
+            if self.member.as_ref().is_none_or(|(last,_)| *last != id) {
+                if id == self.key.2 {
+                    self.parent_measured = true;
+                } else {
+                    self.descendants += 1;
+                }
+                self.flush(db)?;
+            }
+            self.member.get_or_insert_with(|| (id,Measurement::default())).1.add(&path,bytes,change);
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self, db: &Connection) -> rusqlite::Result<()> {
+        if self.descendants == 0 { return Ok(()) }
+        if let Some((thread, member)) = self.member.take() {
+            let parent = agents::connect(db,self.tree,&self.key,&thread)?;
+            db.prepare_cached("INSERT OR REPLACE INTO agent_nodes VALUES(?1,?2,?3,?4,?5,?6,?7)")?
+                .execute(params![self.tree,thread,parent,format!("{:020}",member.bytes),
+                    member.delta_key(),member.count,member.largest.map(|(_,p)| p)])?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self, db: &Connection) -> rusqlite::Result<()> {
+        self.flush(db)?;
         let (owner, source, id) = self.key;
+        let delta = self.total.delta_key();
         let family = Family {
+            tree_id: (self.descendants>0).then_some(self.tree),
             thread: source.map(|_| id),
             parent_measured: self.parent_measured,
             descendants: self.descendants,
-            count: self.count,
-            bytes: self.bytes.to_string(),
-            delta: self.comparable.then(|| self.delta.to_string()),
-            largest_path: self.largest.map(|(_,p)| p).unwrap_or_default(),
+            count: self.total.count,
+            bytes: self.total.bytes.to_string(),
+            delta: self.total.comparable.then(|| self.total.delta.to_string()),
+            largest_path: self.total.largest.map(|(_,p)| p).unwrap_or_default(),
         };
-        // Fixed-width keys preserve unsigned file sizes and signed changes
-        // outside SQLite's signed 64-bit integer range.
-        let delta = self.comparable.then(|| format!("{:020}",self.delta + i128::from(u64::MAX)));
         db.prepare_cached("INSERT INTO ranked(owner,delta,bytes,data) VALUES(?1,?2,?3,?4)")?
-            .execute(params![owner,delta,format!("{:020}",self.bytes),
+            .execute(params![owner,delta,format!("{:020}",self.total.bytes),
                 serde_json::to_string(&family).map_err(|_|rusqlite::Error::InvalidQuery)?])?;
         Ok(())
     }
@@ -95,6 +132,8 @@ impl Aggregate {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Family {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_id: Option<usize>,
     pub thread: Option<String>,
     pub parent_measured: bool,
     pub descendants: usize,

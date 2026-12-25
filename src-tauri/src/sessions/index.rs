@@ -8,12 +8,17 @@ pub(super) fn prepare(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("
         CREATE TEMP TABLE observed(
             key TEXT PRIMARY KEY, identity TEXT NOT NULL, bytes TEXT NOT NULL,
-            path TEXT NOT NULL, owner TEXT, thread TEXT, family TEXT, bucket INTEGER DEFAULT 0
+            path TEXT NOT NULL, owner TEXT, thread TEXT, family TEXT, bucket INTEGER DEFAULT 0, assigned INTEGER DEFAULT 0
         ) WITHOUT ROWID;
         CREATE TEMP TABLE projects(cwd TEXT PRIMARY KEY, owner TEXT) WITHOUT ROWID;
         CREATE TEMP TABLE db_sessions(source TEXT,thread TEXT,owner TEXT,path TEXT,updated INTEGER,
             PRIMARY KEY(source,thread)) WITHOUT ROWID;
-        CREATE TEMP TABLE edges(child TEXT PRIMARY KEY, parent TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TEMP TABLE edges(source TEXT, child TEXT, parent TEXT NOT NULL,
+            PRIMARY KEY(source,child)) WITHOUT ROWID;
+        CREATE TEMP TABLE agent_nodes(
+            tree INTEGER, thread TEXT, parent TEXT NOT NULL, bytes TEXT, delta TEXT,
+            files INTEGER NOT NULL, path TEXT, PRIMARY KEY(tree,thread)
+        ) WITHOUT ROWID;
         CREATE TEMP TABLE measured(
             identity TEXT PRIMARY KEY, bytes TEXT NOT NULL, path TEXT NOT NULL,
             owner TEXT NOT NULL, source TEXT, thread TEXT, family TEXT, aliases INTEGER NOT NULL
@@ -79,12 +84,12 @@ pub(super) fn open_source(path: &Path, job: &Analysis) -> rusqlite::Result<Conne
     Ok(source)
 }
 
-fn metadata(db: &Connection, root: &Path, job: &Analysis) -> rusqlite::Result<()> {
+fn metadata(db: &Connection, root: &Path, namespace: &str, job: &Analysis) -> rusqlite::Result<()> {
     let policy=job.policy;
     let source=open_source(&root.join("state_5.sqlite"),job)?;
-    if family::links(db, &source, job).is_err() {
+    if family::links(db, &source, namespace, job).is_err() {
         job.check()?;
-        db.execute("DELETE FROM edges", [])?;
+        db.execute("DELETE FROM edges WHERE source=?1", [namespace])?;
     }
     let mut stmt = source.prepare("SELECT rollout_path,cwd,id FROM threads")
         .or_else(|_|source.prepare("SELECT rollout_path,cwd,NULL FROM threads"))?;
@@ -93,9 +98,12 @@ fn metadata(db: &Connection, root: &Path, job: &Analysis) -> rusqlite::Result<()
     let mut matched = db.prepare("SELECT 1 FROM observed WHERE key=?1")?;
     let mut cached = db.prepare("SELECT owner FROM projects WHERE cwd=?1")?;
     let mut remember = db.prepare("INSERT INTO projects VALUES(?1,?2)")?;
+    // Conflicting thread records for one rollout path cannot prove a parent.
     let mut assign = db.prepare("UPDATE observed SET owner=CASE
             WHEN ?2 IS NULL THEN owner WHEN owner IS NULL OR owner=?2 THEN ?2 ELSE ?3 END,
-            thread=?4, family=?5 WHERE key=?1")?;
+            thread=CASE WHEN assigned=0 OR thread IS ?4 THEN ?4 END,
+            family=CASE WHEN assigned=0 OR thread IS ?4 THEN ?5 END,
+            assigned=1 WHERE key=?1")?;
     let shared = Owner::Shared.encode()?;
     while let Some(row) = rows.next()? {
         job.check()?;
@@ -104,7 +112,7 @@ fn metadata(db: &Connection, root: &Path, job: &Analysis) -> rusqlite::Result<()
         if !matched.exists([&key])? {continue}
         let thread = row.get::<_,String>(2).ok().filter(|id| family::valid(id));
         let parent = match &thread {
-            Some(id) => family::ancestor(db,id)?,
+            Some(id) => family::ancestor(db,namespace,id)?,
             None => None,
         };
         let mut owner = None;
@@ -146,13 +154,13 @@ pub(super) fn collect(db: &Connection, roots: &[(&str,&Path)], job: &Analysis, s
             db.execute_batch("RELEASE db_records")?;
             continue
         }
-        db.execute_batch("DELETE FROM observed; DELETE FROM edges;")?;
+        db.execute_batch("DELETE FROM observed;")?;
         summary.incomplete |= !read_index(db,root,tool,job)?;
         if !db.prepare("SELECT 1 FROM observed LIMIT 1")?.exists([])? {continue}
         // If the source is busy or incompatible, don't keep a partial set of links.
         if tool=="codex" {
             db.execute_batch("SAVEPOINT codex_records")?;
-            if metadata(db,root,job).is_err() {
+            if metadata(db,root,&format!("{source}:0"),job).is_err() {
                 job.check()?;
                 db.execute_batch("ROLLBACK TO codex_records")?;
                 summary.metadata_missing=true;

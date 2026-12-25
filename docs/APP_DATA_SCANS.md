@@ -103,6 +103,27 @@ submodule pointers. Roomit reads small Git metadata files and measures file
 metadata without opening source files or chat transcripts. There is no
 checkout, cleanup or removal action.
 
+### AI storage spikes
+
+Open **AI storage map** after two complete **Scan AI data** runs with the
+same tools, locations and exclusions. **AI storage spikes** compares the
+two scan times shown. It does not track writes in the background. Changing
+the minimum increase filters the saved results immediately. The default is
+1 GB and the selection stays on this device.
+
+Roomit checks each tool's total, each scanned location and each project's
+session growth for that tool. The largest qualifying increase appears first.
+Expand the tool for its before and after sizes, then open the project for
+session groups or a folder for **Show in folder**. For example, if sessions
+grow by 8 GB and a separate cache shrinks by 2 GB, the tool grows by 6 GB.
+These measurements overlap and must not be added together.
+
+Both root totals must reconcile with the corresponding scan total. Partial
+or cancelled scans cannot trigger a spike. Project evidence is included only
+when the session baseline matches the storage comparison time. An unmatched
+session stays unmatched. An increase identifies where bytes were measured
+and does not establish which process wrote the files.
+
 ### AI sessions by project
 
 Run **Scan AI data** with **All AI tools** to combine tools in one scan.
@@ -147,6 +168,22 @@ previous measurements using disk-backed SQLite tables. Large scans need
 temporary disk space. The interface loads ten session groups at a time.
 Incomplete session directories or unstable file metadata preserve the last
 usable reference. Logical sizes do not predict recoverable space.
+
+### Agent & sub-agent explorer
+
+Open a session group with linked sub-agents in **AI storage spikes** or
+**AI sessions by project**. The first row shows the entire group. Expand
+it for the main agent and its direct children, then expand a child for its
+own files and descendants. Each agent shows only its own bytes and change.
+**Show in folder** on the group selects the largest measured file in the
+family. On an individual agent it selects that agent's largest file.
+
+Codex relationships come from recorded parent links. Claude Code links
+come from the parent session's subagents folder. Roomit keeps projects
+and data sources separate and never reads chat text for this view.
+Missing intermediate agents appear as **Not measured**. Cyclic or invalid
+links do not create a tree. Gemini CLI and OpenCode keep their existing
+session views. Scan again to add tree data to a pre-upgrade report.
 
 **Possible model copies** groups nonempty GGUF, safetensors, ONNX and Ollama
 model blobs by size within the current scan. File identities collapse hardlink
