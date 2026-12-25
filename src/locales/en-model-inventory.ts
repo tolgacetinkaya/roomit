@@ -1,0 +1,15 @@
+export const inventoryCopy = {
+  title: "AI model inventory",
+  search: "Search by file, format or app",
+  loading: "Loading model files…",
+  unavailable: "Model inventory unavailable. Scan again to refresh the file index.",
+  empty: "No model files in this scan. Try a folder containing GGUF, Safetensors, ONNX or Ollama blobs.",
+  noMatches: "No matching model files.",
+  unknown: "App unknown",
+  explanation: "Logical size in this scan, largest first. Hard links count once. A model may span multiple files or share blobs.",
+  partial: "Partial scan",
+  previous: "Previous",
+  next: "Next",
+  files: (count: string, size: string) => `${count} ${count === "1" ? "file" : "files"} · ${size}`,
+  range: (first: string, last: string, count: string) => `${first}–${last} of ${count}`,
+} as const;

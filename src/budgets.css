@@ -1,0 +1,11 @@
+.resource-alert-settings.budget-settings {width:min(670px,94vw);}
+.budget-settings form > div {max-height:42vh;overflow:auto;border-block:1px solid var(--line);}
+.budget-settings table {width:100%;font-size:13px;border-collapse:collapse;}
+.budget-settings thead th {position:sticky;top:0;background:var(--panel);z-index:1;}
+.budget-settings :is(th,td) {padding:8px 6px;text-align:right;border-bottom:1px solid var(--line);}
+.budget-settings th:first-child {text-align:left;width:43%;}
+.budget-settings input {width:100%;min-width:60px;padding:6px;text-align:right;}
+.budget-settings small {display:block;margin-top:3px;font-weight:400;font-variant-numeric:tabular-nums;}
+.budget-settings .at-limit th small,.budget-settings small.at-limit {color:var(--ink);font-weight:700;}
+.budget-settings .at-limit th {border-inline-start:3px solid var(--accent);}
+.budget-settings footer button:first-child {margin-right:auto;}

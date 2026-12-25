@@ -31,8 +31,16 @@ published to the Mac feed; a Git push or Windows-only release is not an update.
 
 - Launch, window controls, sidebar and folder picker.
 - Discovery of installed AI apps and CLI tools; tell us any missing tools.
-- Live CPU/RAM, grouped processes and charts. GPU is explicitly unavailable
-  on macOS in this version; it is not reported as zero.
+- Live CPU/RAM, grouped processes and charts. With an active Metal workload
+  check whether GPU queue time becomes available after two samples. Compare
+  the device-wide shared GPU reading with the driver counters. A missing
+  reading must remain unavailable. The Mac table omits dedicated VRAM.
+- During an existing transfer, expand an app with a persistent TCP connection
+  and compare its observed rates against nettop. Pause, resume, then check for
+  stale rates or spikes after closing the connection.
+- Save a small soft RAM budget for a running AI tool and check its status.
+  Enable only the separate budget permission on a disposable profile and
+  verify that MCP cannot read full resource data. Revoke and retry.
 - One AI app's data scan, folder sizes, exclusions, progress and cancellation.
 - Show in Finder, saved results after restart, and the stale-results notice.
 - Minimize the main window, then choose **Roomit → Check for Updates…** next

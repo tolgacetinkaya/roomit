@@ -17,6 +17,8 @@ import {projectReview, reviewCutoff} from "./project-review";
 import {projectCopy} from "./locales/en-projects";
 import {dependencyButton} from "./dependency-review";
 import { modelPanel } from "./model-copies";
+import { modelInventory } from "./model-inventory";
+import { storageReview } from "./storage-review-panel";
 import { toolLogo, toolId } from "./tool-logos";
 
 export type ResultView = "control" | "tools" | "activity" | "overview" | "projects" | "ai" | "largest" | "details";
@@ -270,7 +272,7 @@ function scanCoverage(report: InspectionReport, query:string): HTMLElement {
 }
 
 function growthPanel(report:InspectionReport):HTMLElement {
-  const panel=node("section","","panel");
+  const panel=node("section","","panel growth-panel");
   panel.append(node("h3",storageCopy.changesHeading));
   const growth=report.growth;
   if(!growth){panel.append(node("p","Rescan to start tracking size changes.","hint"));return panel;}
@@ -315,6 +317,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
       container.append(locations);
     }
   }
+  if (view === "ai") container.append(storageReview(report,()=>navigate("details")),modelInventory(report, false));
   const sessions = report.growth?.sessions;
   if (sessions && (sessions.incomplete || sessions.opencodeUnavailable || sessions.groups.length) && (view==="ai" || view==="projects")) {
     container.append(sessionPanel(sessions, query, view==="projects",report.sizeIndexId));
@@ -340,7 +343,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
       const bar=node("div","","size-track"), fill=node("span");
       fill.style.width=String(measured?Number(row.bytes*1000n/measured)/10:0)+"%";bar.append(fill);line.append(bar);chart.append(line);
     }
-    panel.append(total,chart);container.append(panel);
+    panel.append(total,chart);container.append(panel,storageReview(report,()=>navigate("details")));
   }
   const groupSummaryTruncated = report.resultsTruncated && view !== "largest";
   if (groupSummaryTruncated || (view !== "details" && (!report.totalSizeComplete || report.status !== "completed"))) {
@@ -355,6 +358,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
     container.append(projectResults(report, projects, workspaces, query));
   }
   if (view === "overview") {
+    container.append(modelInventory(report, true));
     if(projects.length){
       container.append(section("Software projects", projects.length, projects.length > 6 ? () => navigate("projects") : undefined),
         paged(projects.slice(0, 6), group => groupCard(group)));

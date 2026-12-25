@@ -1,5 +1,7 @@
 import {formatMemory,memoryCapacity,gpuText,gpuUsagePercent} from "./workspace-model";
 import type {GpuReading} from "./workspace-model";
+import type {AlertSettings} from "./resource-alerts";
+import {alertCopy} from "./locales/en-alerts";
 import {HISTORY_MS,HIGH_USAGE_PERCENT,isHighUsage,memoryPercent,memoryBreakdown,usageSegments,validPercent} from "./resource-history";
 import type {MemoryMode,UsagePoint,ResourceKey} from "./resource-history";
 export interface ResourceSnapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;memoryTotal:string;memoryAvailable?:string;memoryInstalled?:string|null;gpuAi?:GpuReading}
@@ -38,24 +40,24 @@ function chart(card:HTMLElement,key:ResourceKey,history:readonly UsagePoint[],em
     }
   });
 }
-function card(label:string,value:string,hint:string,cls:string,usage:number|null):HTMLElement {
+function card(label:string,value:string,hint:string,cls:string,usage:number|null,rule?:AlertSettings["rules"][ResourceKey]):HTMLElement {
   const node=el("section","",`resource-metric ${cls}`);node.setAttribute("aria-label",label);
   const heading=el("div","","resource-card-heading");heading.append(el("span",label));
-  if(isHighUsage(usage)){
+  if(rule?.enabled ? usage!==null && usage>=rule.percent : isHighUsage(usage)){
     node.classList.add("high-usage");
-    const badge=el("span","High usage","usage-badge");
-    badge.title=`Latest measured usage is ${HIGH_USAGE_PERCENT}% or higher.`;
+    const badge=el("span",rule?.enabled?alertCopy.limit:"High usage","usage-badge");
+    badge.title=rule?.enabled?alertCopy.limitHint(rule.percent):`Latest measured usage is ${HIGH_USAGE_PERCENT}% or higher.`;
     heading.append(badge);
   }
   node.append(heading,el("strong",value,"resource-value"),el("small",hint,"resource-caption"));return node;
 }
-export function renderResourceCards(snapshot:ResourceSnapshot|null,history:readonly UsagePoint[],mode:MemoryMode,error:string,running:number,compact=false):DocumentFragment {
+export function renderResourceCards(snapshot:ResourceSnapshot|null,history:readonly UsagePoint[],mode:MemoryMode,error:string,running:number,compact=false,rules?:AlertSettings["rules"]):DocumentFragment {
   const fragment=document.createDocumentFragment(),live=error?null:snapshot;
   const cpuPercent=validPercent(live?.cpuPercent);
-  const cpu=card("CPU · device",percentText(cpuPercent),"Total CPU capacity","cpu-metric",cpuPercent);
+  const cpu=card("CPU · device",percentText(cpuPercent),"Total CPU capacity","cpu-metric",cpuPercent,rules?.cpu);
   const ram=live?memoryBreakdown(live.memoryTotal,live.memoryUsed,live.memoryAvailable):null;
-  const ramCard=card("RAM · device",ram?memoryText(ram.used,ram.total,mode):"Unavailable","Memory used","ram-metric",ram?.usedPercent??null);
-  const gpu=card("GPU · AI processes",gpuText(live?.gpuAi),`${running} running AI tools · on this device`,"gpu-metric",gpuUsagePercent(live?.gpuAi));
+  const ramCard=card("RAM · device",ram?memoryText(ram.used,ram.total,mode):"Unavailable","Memory used","ram-metric",ram?.usedPercent??null,rules?.ram);
+  const gpu=card("GPU · AI processes",gpuText(live?.gpuAi),`${running} running AI tools · on this device`,"gpu-metric",gpuUsagePercent(live?.gpuAi),rules?.gpu);
   fragment.append(cpu,ramCard,gpu);
   if(compact)return fragment;
   chart(cpu,"cpu",history,live?.cpuPercent===null?"Waiting for first sample":"Measurement unavailable");

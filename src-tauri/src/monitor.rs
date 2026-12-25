@@ -1,3 +1,4 @@
+mod tcp;
 use crate::inventory::{catalog, Tool};
 use serde::Serialize;
 use std::{collections::{HashMap,HashSet}, sync::{Arc, Mutex}, time::{Instant, SystemTime, UNIX_EPOCH}};
@@ -6,11 +7,12 @@ use sysinfo::{Networks, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKin
 #[derive(Default, Clone)]
 pub(crate) struct Monitor(pub Arc<Mutex<Sampler>>);
 pub(crate) struct Sampler {
+    tcp: tcp::Collector,
     system: System, networks: Networks, network_baselines: HashMap<String,(u64,u64)>,
     gpu: crate::gpu::Collector, process_starts: HashMap<u32,u64>, last: Option<Instant>, cached: Option<Snapshot>,
 }
 impl Default for Sampler {
-    fn default() -> Self { Self { system: System::new(), networks: Networks::new(), network_baselines: HashMap::new(), gpu: Default::default(), process_starts: HashMap::new(), last: None, cached: None } }
+    fn default() -> Self { Self { system: System::new(), networks: Networks::new(), network_baselines: HashMap::new(), tcp: Default::default(), gpu: Default::default(), process_starts: HashMap::new(), last: None, cached: None } }
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +20,8 @@ pub(crate) struct ProcessRow {
     pub pid: u32, pub name: String, pub tool_id: Option<String>, pub cpu_percent: Option<f32>, pub memory_bytes: String,
     pub app_id: String, pub app_name: String, pub app_category: &'static str,
     pub gpu: crate::gpu::Reading,
+    pub vram_bytes: Option<String>,
+    pub tcp: Option<tcp::Reading>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +35,8 @@ pub(crate) struct NetworkRow { pub name: String, pub received_per_second: Option
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
+    #[cfg(target_os="macos")]
+    pub gpu_shared_bytes: Option<String>,
     #[serde(skip_serializing_if="Option::is_none")]
     pub device_groups: Option<Vec<crate::devices::live::Group>>,
     pub sampled_at_ms: u64, pub cpu_percent: Option<f32>, pub memory_used: String, pub memory_total: String,
@@ -158,6 +164,8 @@ impl Sampler {
         let process_starts: HashMap<_,_> = self.system.processes().iter().map(|(pid,p)|(pid.as_u32(),p.start_time())).collect();
         let stable_pids=if warmed {stable_process_ids(&process_starts,&self.process_starts)}else{HashSet::new()};
         let gpu_frame = self.gpu.sample();
+        let dedicated = self.gpu.dedicated();
+        let tcp = self.tcp.sample(&stable_pids, seconds);
         let gpu_reading=|pids:&[u32]|{
             let mut reading=gpu_frame.reading(pids,&stable_pids);
             if gpu_frame.status==crate::gpu::Status::Measured && !pids.is_empty() && pids.iter().all(|pid|process_starts.get(pid)==Some(&0)){
@@ -196,6 +204,10 @@ impl Sampler {
             app_id, app_name, app_category,
             cpu_percent: warmed.then(|| (p.cpu_usage() / cpu_count as f32).clamp(0.0, 100.0)), memory_bytes: p.memory().to_string(),
             gpu: gpu_reading(&[pid.as_u32()]),
+            vram_bytes: dedicated.get(&pid.as_u32()).copied().flatten()
+                .filter(|_| stable_pids.contains(&pid.as_u32())).map(|bytes| bytes.to_string()),
+            tcp: tcp.as_ref().filter(|_| stable_pids.contains(&pid.as_u32()))
+                .and_then(|rows| rows.get(&pid.as_u32()).cloned().or_else(|| cfg!(windows).then(Default::default))),
         }}).collect();
         processes.sort_by(|a,b| b.memory_bytes.parse::<u64>().unwrap_or(0).cmp(&a.memory_bytes.parse().unwrap_or(0)).then(a.pid.cmp(&b.pid)));
         let networks = self.networks.iter().map(|(name, data)| {
@@ -218,7 +230,13 @@ impl Sampler {
             memory_available:self.system.available_memory().to_string(),
             device_groups: devices.then(|| crate::devices::live::sample(&self.system, gpu_reading)),
             processes, networks, cpu_count, gpu_status: gpu_frame.reason.clone(), gpu_ai, gpu_tools, app_gpu,
-            app_network_status: "Network rates are per adapter. Per-app traffic and LAN / internet separation are not measured yet.".into() };
+            #[cfg(target_os="macos")]
+            gpu_shared_bytes: self.gpu.shared().map(|bytes| bytes.to_string()),
+            app_network_status: if tcp.is_some() && cfg!(target_os="macos") {
+                "Adapter rates include all traffic. App rates cover observed TCP connections only."
+            } else if tcp.is_some() {
+                "Adapter rates include all traffic. App rows show established TCP connections and partial rates where Windows counters are enabled."
+            } else { "Adapter traffic only. Per-app TCP measurements are unavailable." }.into() };
         self.process_starts=process_starts;self.last = Some(Instant::now()); self.cached = Some(snapshot.clone()); snapshot
     }
 }

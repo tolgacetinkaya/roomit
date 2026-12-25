@@ -49,7 +49,7 @@ pub(crate) struct Policy<'a> {
 impl Policy<'_> {
     // Revalidate ancestors on every scan. A removable drive may be gone or
     // a previously selected directory may have become a redirection.
-    fn resolve(&self, path: &Path) -> Result<PathBuf, &'static str> {
+    pub(crate) fn resolve(&self, path: &Path) -> Result<PathBuf, &'static str> {
         if !path.is_absolute() || path.parent().is_none() || self.home.starts_with(path)
             || path.to_string_lossy().starts_with(r"\\") || path.to_string_lossy().starts_with("//")
             || path.starts_with("/Network") || path.components().any(|c| c==std::path::Component::ParentDir) {

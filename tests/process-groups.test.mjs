@@ -63,3 +63,20 @@ test('PID search puts the match on the first child page and membership shrink cl
   assert.equal(memberPage(group,'memory',99,'').page,2);
   group.processes=group.processes.slice(0,2);assert.equal(memberPage(group,'memory',2,'').page,0);
 });
+test("dedicated memory and TCP readings preserve unknown and partial coverage",()=>{
+  const tcp={connections:2,measured:1,receivedPerSecond:50,sentPerSecond:0};
+  const groups=groupProcesses([
+    row(1,"one",{vramBytes:"10",tcp}),row(2,"one",{vramBytes:"20",tcp}),row(3,"one"),
+    row(4,"two",{vramBytes:"0",tcp:{...tcp,connections:1,measured:0,receivedPerSecond:null,sentPerSecond:null}}),
+    row(5,"three"),
+  ],new Map());
+  assert.equal(groups[0].vramBytes,"30");
+  assert.equal(groups[0].vramPartial,true);
+  assert.equal(groups[0].tcpPartial,true);
+  assert.deepEqual(groups[0].tcp,{connections:4,measured:2,receivedPerSecond:100,sentPerSecond:0});
+  assert.equal(groups[1].tcp.receivedPerSecond,null);
+  assert.equal(groups[2].tcp,undefined);
+  for(const sort of ["vram","tcp"]){
+    assert.deepEqual(groupPage(groups,"","all",sort,0).groups.map(g=>g.id),["one","two","three"]);
+  }
+});

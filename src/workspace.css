@@ -152,6 +152,12 @@ main { max-width:1600px; }
 .storage-category .reveal-actions {margin:0;}
 .storage-category button {font-size:11px; padding:4px 8px;}
 .storage-categories summary {cursor:pointer; font-size:12px;}
+.storage-type {border-bottom:1px solid var(--line);}
+.storage-type > summary {padding:8px 0; overflow-wrap:anywhere;}
+.storage-type > summary strong {float:right; margin-left:8px; font-variant-numeric:tabular-nums;}
+.storage-type > summary::after {display:block; content:""; clear:both;}
+.storage-type > .hint {margin:0 0 6px; overflow-wrap:anywhere;}
+.storage-type > .reveal-actions {margin:8px 0 12px;}
 .model-copies details {padding:8px 0; font-size:13px;}
 .model-copies summary {cursor:pointer;}
 .model-copies .reveal-actions {margin:6px 0;}

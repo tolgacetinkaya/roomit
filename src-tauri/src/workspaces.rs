@@ -8,9 +8,9 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 #[derive(Default, Serialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Workspace {
-    path: PathBuf,
-    running: BTreeSet<String>,
-    recent: BTreeSet<String>,
+    pub(crate) path: PathBuf,
+    pub(crate) running: BTreeSet<String>,
+    pub(crate) recent: BTreeSet<String>,
     #[serde(skip_serializing_if="BTreeSet::is_empty")]
     session_files: BTreeSet<PathBuf>,
     last_used: Option<i64>,
@@ -18,8 +18,8 @@ pub(crate) struct Workspace {
 
 #[derive(Default, Serialize)]
 pub(crate) struct Discovery {
-    projects: Vec<Workspace>,
-    warnings: Vec<String>,
+    pub(crate) projects: Vec<Workspace>,
+    pub(crate) warnings: Vec<String>,
 }
 
 pub(crate) fn local_path(path: &Path, policy: &Exclusions) -> Option<PathBuf> {

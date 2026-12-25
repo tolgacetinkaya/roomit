@@ -20,10 +20,20 @@ mod dependency_inventory;
 mod dependency_projects;
 mod dependency_advisories;
 mod workspaces;
+mod worktrees;
 mod storage;
 mod growth;
 mod sessions;
 mod models;
+mod model_inventory;
+mod unused;
+mod mcp;
+mod budgets;
+#[cfg(any(target_os="macos", test))]
+#[cfg_attr(not(target_os="macos"),allow(dead_code))]
+mod mac_probe;
+mod token_usage;
+mod duplicate_packages;
 mod archive;
 #[derive(Default)]
 struct ModelJobs(ScanRegistry);
@@ -191,6 +201,7 @@ async fn inspect_workspace(
         }
         for (tool,info) in &mut writer.breakdown {
             info.complete=report.status==roomit_core::ScanStatus::Completed &&
+                !plan.unavailable.iter().any(|item| &item.tool_id == tool) &&
                 category_roots.iter().filter(|(_,id)|id==tool).all(|(p,_)|info.covered_roots.contains(p));
         }
         let breakdown = std::mem::take(&mut writer.breakdown);
@@ -334,10 +345,14 @@ async fn map_children(index_id: String, path: String, indexes: tauri::State<'_, 
     let index = indexes.get(&index_id)?;
     tauri::async_runtime::spawn_blocking(move || index.map_children(&path)).await.map_err(|e| e.to_string())?
 }
-fn dependency_folder(path: &std::path::Path, store: &exclusions::ExclusionStore) -> Result<(PathBuf, roomit_core::Exclusions), String> {
+fn scan_policy(store: &exclusions::ExclusionStore) -> Result<roomit_core::Exclusions, String> {
     let mut paths: Vec<_> = store.paths()?.into_iter().map(PathBuf::from).collect();
     paths.extend(exclusions::automatic_paths().0);
-    let policy = roomit_core::Exclusions::new(&paths, cfg!(target_os = "macos"));
+    Ok(roomit_core::Exclusions::new(&paths, cfg!(target_os = "macos")))
+}
+
+fn dependency_folder(path: &std::path::Path, store: &exclusions::ExclusionStore) -> Result<(PathBuf, roomit_core::Exclusions), String> {
+    let policy = scan_policy(store)?;
     let root = workspaces::local_path(path, &policy).filter(|p| p.is_dir())
         .ok_or("Choose an accessible local project folder outside your scan exclusions.")?;
     Ok((root, policy))
@@ -350,6 +365,15 @@ async fn find_dependency_projects(path: PathBuf, store: tauri::State<'_, exclusi
         let (root, policy) = dependency_folder(&path, &store)?;
         dependency_projects::find(&root, &policy)
     }).await.map_err(|e| format!("Project search failed: {e}"))?
+}
+
+#[tauri::command]
+async fn unused_dependencies(path: PathBuf, store: tauri::State<'_, exclusions::ExclusionStore>) -> Result<unused::Report, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let policy = scan_policy(&store)?;
+        unused::analyze(&path, &policy)
+    }).await.map_err(|e| format!("Dependency analysis failed: {e}"))?
 }
 
 #[tauri::command]
@@ -378,9 +402,14 @@ async fn discover_ai_tools() -> Result<inventory::Inventory, String> {
     tauri::async_runtime::spawn_blocking(inventory::discover).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn resource_snapshot(state: tauri::State<'_, monitor::Monitor>, include_devices: Option<bool>) -> Result<monitor::Snapshot, String> {
+async fn resource_snapshot(state: tauri::State<'_, monitor::Monitor>, include_devices: Option<bool>, store: tauri::State<'_, exclusions::ExclusionStore>) -> Result<budgets::Live, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || state.0.lock().map_err(|_| "Could not read live monitoring state.".to_string()).map(|mut sampler| sampler.sample_with_devices(include_devices.unwrap_or(false)))).await.map_err(|e| e.to_string())?
+    let directory = store.directory();
+    tauri::async_runtime::spawn_blocking(move || {
+        let sample = state.0.lock().map_err(|_| "Could not read live monitoring state.")?
+            .sample_with_devices(include_devices.unwrap_or(false));
+        Ok(budgets::live(sample, &directory))
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn verify_models(index_id:String, bytes:String, request_id:String, on_progress:Channel<models::Progress>,
@@ -399,6 +428,10 @@ async fn verify_models(index_id:String, bytes:String, request_id:String, on_prog
 #[tauri::command]
 fn cancel_verification(request_id:String,jobs:tauri::State<'_,ModelJobs>)->Result<bool,String>{jobs.0.cancel(&request_id)}
 pub fn run() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
+        mcp::run();
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -423,7 +456,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![locations::ai_locations, devices::virtual_devices,
+            mcp::mcp_settings, budgets::resource_budgets, model_inventory::model_inventory, unused_dependencies,
+            token_usage::token_usage, duplicate_packages::duplicate_packages,
             ide::ide_storage, docker::docker_stats, docker::docker_storage, docker::docker_inventory,
+            worktrees::worktree_storage,
             sessions::family::session_families, verify_models, cancel_verification, inspect_workspace, cancel_scan, computer_scan_roots, local_disks, reveal_path, query_size_entries, cancel_size_query, get_exclusions, change_exclusions, load_last_scan, watch_status, discover_projects, find_dependency_projects, check_project_dependencies, dependency_advisories::open_dependency_source, discover_ai_tools, resource_snapshot, map_children, archive::personal_folders, archive::scan_archive, archive::archive_page, updates::check_for_update, updates::install_release, updates::download_latest_portable])
         .run(tauri::generate_context!())
         .expect("Roomit could not start");

@@ -38,14 +38,27 @@ Known roots include supported local overrides for `CODEX_HOME`, `CLAUDE_CONFIG_D
 and `OD_DATA_DIR` when visible to Roomit. Linking a folder measures its files
 without changing where the AI application writes its data.
 
-The Windows storage preview adds **Local data by type** to the Codex and Claude
-Code cards. It counts file lengths within the tool's detected roots. Known
-session transcripts and input history contribute to Chats. Claude project
-transcripts also have a per-project subtotal. Known log locations, debug files
-and cache directories have their own rows. Other files includes everything
-else measured in those roots. Each populated row can reveal its locations.
-Category sizes cover the latest scan. A category with incomplete coverage is
-labeled partial.
+### Local data by type
+
+After an AI scan, expand a tool in **My tools** and look under **Last storage
+scan**. Expand a category to see the matching rules, file counts and **Show in
+folder**. Locations can be enclosing folders. Only measured categories appear,
+largest first. Scan again for rule details if the report predates this feature.
+
+| Category | Evidence |
+| --- | --- |
+| Models | GGUF, SafeTensors, ONNX or SHA-256 blobs in `models/blobs`. A blob may contain supporting data. Model files take precedence over cache folders. |
+| Chats | Supported Codex, Claude Code and Gemini CLI session paths, plus Codex and Claude Code input history. Claude project transcripts retain their project subtotals. |
+| Settings | Root-level `config.toml` for Codex, `settings.json` for Claude Code and Gemini CLI, or `opencode.json` and `opencode.jsonc` for OpenCode. |
+| Logs | Log filenames, known log or debug directories and Codex log databases. |
+| Cache | Known cache directories. Some files may be regenerated, but this cannot be established from the path alone. |
+| Unclassified | No matching rule, including mixed databases such as `opencode.db`. |
+
+The AI scan assigns each measured file to one category under its storage owner.
+Rule counts use filenames and locations without reading contents. A missing
+linked drive makes that tool's breakdown partial. After a rules change, the
+first complete scan refreshes category history without treating reclassification
+as growth. Comparable folder and overall measurements keep their history.
 
 **Overview** and **AI storage map** show changes in scan-root totals, immediate
 subfolders, project dependencies and tool categories. Comparison uses the last
@@ -53,6 +66,42 @@ complete reference with matching scope, tool, roots and exclusions among eight
 retained scopes. A first partial scan supplies only complete rows. Partial and
 cancelled scans preserve an existing reference. These rows can overlap. Net
 change uses the full logical byte count, independently of the breakdown.
+
+### AI worktree insights
+
+Go to **Projects → AI worktree insights → Measure worktrees**. Roomit starts
+from open and recently observed projects, projects in the last saved scan and
+known AI worktree folders. If a repository is missing, scan its main project
+folder first and refresh the measurement. Linked checkouts can be on other
+local drives, outside the scanned folder. The measurement does not replace
+your saved scan. Cancel keeps the last completed result in this window.
+
+Expand a repository to see each checkout and **Show in folder**. Search by
+project, path or tool. Project totals and tool subtotals cover matching rows.
+The main checkout, shared Git metadata and excluded paths are outside these
+totals. Nested checkouts count separately. Hard-linked files count at the
+first measured location in path order, even across projects. Filtering never
+redistributes those bytes. Allocated bytes can include shared blocks and are
+unavailable when the filesystem cannot report them. Neither size predicts
+how much disk space could be reclaimed.
+
+Git's worktree registration, common directory and checkout pointer must agree.
+The linked checkout layout supports **likely** attribution to
+[Codex](https://learn.chatgpt.com/docs/environments/git-worktrees)
+(`$CODEX_HOME/worktrees` or `~/.codex/worktrees`),
+[Claude Code](https://code.claude.com/docs/en/cli-reference)
+(`<project>/.claude/worktrees/<name>`), Cursor (`~/.cursor/worktrees`) and
+[OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/opencode/src/worktree/index.ts)
+(`~/.local/share/opencode/worktree`). Custom locations can appear as
+**Creator unknown**. A branch name is insufficient for attribution.
+**Used by** comes from existing process and recent workspace evidence.
+It never changes the likely creator or adds a second copy of the size.
+
+This view handles standard local Git repositories with a main `.git`
+directory. It skips unverified registrations, bare repositories and Git
+submodule pointers. Roomit reads small Git metadata files and measures file
+metadata without opening source files or chat transcripts. There is no
+checkout, cleanup or removal action.
 
 ### AI sessions by project
 

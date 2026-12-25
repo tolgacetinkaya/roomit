@@ -141,12 +141,36 @@ mod tests {
         };
         assert_eq!(run(1, 12, true).net_bytes, None);
         let partial = run(2, 1, false);
+        assert_eq!(partial.timeline.len(), 1);
         assert_eq!(partial.net_bytes, None);
         assert!(partial.changes.is_empty());
         let resumed = run(3, 20, true);
+        assert_eq!(resumed.timeline.len(), 2);
         assert_eq!(resumed.previous_ms, Some(1));
         assert_eq!(resumed.net_bytes.as_deref(), Some("8"));
         assert_eq!(run(4, 8, true).net_bytes.as_deref(), Some("-12"));
+    }
+    #[test]
+    fn old_baselines_seed_history_without_migrating_the_previous_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SavedScanStore::new(tmp.path().join("history"));
+        let source = tmp.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let mut first = IndexWriter::new_in(&store.directory).unwrap().finish("first".into()).unwrap();
+        let mut initial = report("first", &source);
+        initial.scanned_at_ms = 1_000;
+        Connection::open(&first.database).unwrap().execute_batch(
+            r#"CREATE TABLE baseline(scope TEXT PRIMARY KEY, at_ms INTEGER NOT NULL, data TEXT NOT NULL);
+            INSERT INTO baseline VALUES ('scope',1000,'{"complete":true,"items":{},"total":3}');"#).unwrap();
+        store.save(&mut first, &initial).unwrap();
+        let mut next = report("second", &source);
+        next.scanned_at_ms = 2_000;
+        let index = IndexWriter::new_in(&store.directory).unwrap().finish("second".into()).unwrap();
+        let growth = crate::growth::compare(&store, &index, &next, "scope", None).unwrap();
+        assert_eq!(growth.timeline.len(), 2);
+        assert_eq!(growth.net_bytes.as_deref(), Some("-3"));
+        let prior = Connection::open(&first.database).unwrap();
+        assert!(prior.prepare("SELECT timeline FROM baseline").is_err());
     }
     #[test]
     fn growth_baselines_survive_restart_interleaved_scopes_and_cancelled_scans() {
@@ -158,6 +182,7 @@ mod tests {
         let run=|id:&str,scope:&str,n:usize,cancelled:bool| {
             fs::write(source.join("node_modules/lib"),vec![0;n]).unwrap();
             let mut r=report(id,&source);
+            r.scanned_at_ms += n as u64;
             if cancelled {r.report.status=roomit_core::ScanStatus::Cancelled;}
             let mut index=IndexWriter::new_in(&store.directory).unwrap().finish(id.into()).unwrap();
             let growth=crate::growth::compare(&store,&index,&r,scope,None).unwrap();
@@ -168,6 +193,7 @@ mod tests {
         assert!(run("two","folder+policy2",15,false).previous_ms.is_none());
         assert!(run("three","folder+policy1",17,true).previous_ms.is_none());
         let changed=run("four","folder+policy1",20,false);
+        assert_eq!(changed.timeline.len(),2);
         assert!(changed.previous_ms.is_some());
         assert!(changed.changes.iter().any(|c|c.label=="Project dependencies" && c.delta=="10"));
     }

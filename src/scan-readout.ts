@@ -11,7 +11,7 @@ function largest(rows:Share[], restLabel:string):Share[] {
   return [...ordered.slice(0,3),{label:restLabel,bytes:rest.reduce((sum,r)=>sum+r.bytes,0n),complete:rest.every(r=>r.complete)}];
 }
 
-export function scanReadout(report:InspectionReport, groups:GroupedReport) {
+export function scanReadout(report:InspectionReport, groups:GroupedReport, singleToolId?:string) {
   const tools=groups.ai;
   const scoped=report.scope==="ai" && Boolean(report.aiToolId);
   const scope=report.scope==="ai" ? (scoped ? pathName(report.root) : copy.allTools)
@@ -26,13 +26,14 @@ export function scanReadout(report:InspectionReport, groups:GroupedReport) {
   // groupReport ranks tools by measured bytes before any display filter or sort.
   const largestTool=!scoped && tools[0] && BigInt(tools[0].logicalBytes)>0n ? tools[0] : null;
   const base={scope,missing,total,complete,largestTool,toolCount:tools.length,files:report.stats.filesScanned};
-  const id=report.aiToolId || (tools.length===1?({"Claude Code":"claude-code",Codex:"codex"} as Record<string,string>)[tools[0].title]:undefined);
+  const id=report.aiToolId || (tools.length===1?singleToolId:undefined);
   const data=id?report.breakdown?.[id]:undefined;
   if(data){
     const rows=Object.entries(copy.categories).map(([key,label])=>({label,bytes:BigInt(data.categories[key]?.bytes??"0"),complete:data.complete && finished}));
     // Only draw parts of this total when the classified file bytes reconcile.
-    if(total>0n && rows.reduce((sum,r)=>sum+r.bytes,0n)===total){
-      return {...base,label:copy.byType,rows:largest(rows,copy.categories.other)};
+    if(total>0n && rows.some(row=>row.label!==copy.categories.other && row.bytes>0n)
+        && rows.reduce((sum,r)=>sum+r.bytes,0n)===total){
+      return {...base,label:copy.byType,rows:largest(rows,copy.remainingTypes)};
     }
   }
   if(scoped || tools.length===1){

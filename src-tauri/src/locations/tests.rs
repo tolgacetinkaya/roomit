@@ -51,6 +51,32 @@ fn saved_nested_locations_partition_all_and_single_tool_totals() {
 }
 
 #[test]
+fn linked_model_folders_keep_one_owner_and_one_rule_per_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = dunce::canonicalize(temp.path()).unwrap();
+    let home = dir.join("home");
+    let parent = dir.join("linked");
+    let nested = parent.join("Cache");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(parent.join("config.toml"), [1; 3]).unwrap();
+    fs::write(nested.join("a.gguf"), [1; 9]).unwrap();
+    fs::hard_link(nested.join("a.gguf"), nested.join("b.gguf")).unwrap();
+    fs::write(nested.join("c.safetensors"), [2; 7]).unwrap();
+    let policy = Policy { home:&home, excluded:&Exclusions::new(&[],false) };
+    edit(&dir,&policy,"codex",vec![parent],None).unwrap();
+    edit(&dir,&policy,"lmstudio",vec![nested],None).unwrap();
+    let plan = Plan::build(&policy,None,load(&dir).unwrap()).unwrap();
+    let (report, breakdown) = scan(&plan,&dir,vec![]);
+    assert_eq!(report.stats.total_logical_bytes,19);
+    assert_eq!(breakdown["codex"].categories["settings"].bytes,3);
+    let models = &breakdown["lmstudio"].categories["models"];
+    assert_eq!(models.bytes,16);
+    assert_eq!(models.rules["modelFile"],2);
+    assert_eq!(models.locations.len(),1);
+}
+
+#[test]
 fn hard_links_across_automatic_and_custom_storage_do_not_inflate_totals() {
     let tmp=tempfile::tempdir().unwrap();
     let dir=dunce::canonicalize(tmp.path()).unwrap();

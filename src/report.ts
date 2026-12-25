@@ -76,10 +76,11 @@ export interface SessionInsights {
   removed:string;
   groups:SessionGroup[];
 }
+export interface ScanPoint { atMs:number; bytes:string; tools:Record<string,string> }
 export interface InspectionReport {
   modelGroups?: {bytes:string;paths:string[]}[] | null;
   skippedModels?: number;
-  growth?: {previousMs:number|null; netBytes?:string|null; sessions?:SessionInsights|null; note:string; changes:{ label:string; location:string; delta:string }[]} | null;
+  growth?: {timeline?:ScanPoint[]; previousMs:number|null; netBytes?:string|null; sessions?:SessionInsights|null; note:string; changes:{ label:string; location:string; delta:string }[]} | null;
   breakdown?: Record<string, import("./storage-insights").ToolStorage>;
   root: string;
   scope: "recursive" | "computer" | "disk" | "ai";

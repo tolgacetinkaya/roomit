@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {InspectionReport} from "./report";
 import {scanReadout} from "./scan-readout";
+import {toolId} from "./tool-logos";
 import {snapshotDate,snapshotDuration} from "./snapshot";
 import {storageCopy as copy} from "./locales/en-storage";
 import { formatBytes, formatCount, sizeLabel } from "./report";
@@ -23,7 +24,7 @@ export function storageSummary(groups:GroupedReport|null, report:InspectionRepor
   if(!groups||!report){
     const note=document.createElement("p");note.className="hint";note.textContent=copy.unmeasured+" · "+copy.start;panel.append(note);return panel;
   }
-  const model=scanReadout(report,groups);
+  const model=scanReadout(report,groups,groups.ai.length===1?toolId(groups.ai[0].title):undefined);
   const scope=document.createElement("p");scope.className="readout-scope";
   scope.textContent=[copy.scan+" · "+model.scope,snapshotDate(report.scannedAtMs),snapshotDuration(report.scanDurationMs)].filter(Boolean).join("  ·  ");
   const size=document.createElement("strong");size.className="storage-total";

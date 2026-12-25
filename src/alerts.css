@@ -1,0 +1,61 @@
+.resource-alert-settings {
+  width:min(490px,92vw);
+  max-height:90vh;
+  overflow:auto;
+  padding:24px;
+  color:var(--ink);
+  background:var(--panel);
+  border:1px solid var(--line);
+}
+.resource-alert-settings::backdrop {background:color-mix(in srgb,var(--canvas) 70%,transparent);}
+.resource-alert-settings h2 {margin:0;}
+.resource-alert-settings p {font-size:12px; line-height:1.5;}
+.resource-alert-settings p:not(.warning), .resource-alert-settings small {color:var(--muted);}
+.resource-alert-settings p:empty,.resource-notices:empty {display:none;}
+.alert-columns {display:flex;gap:10px;text-align:right;color:var(--muted);padding-bottom:6px;}
+.alert-columns small {font-size:11px;}
+.alert-columns small:first-child {margin-right:auto;}
+.alert-columns small:last-child {width:96px;text-align:center;}
+.alert-rule,.resource-alert-settings form > label,.resource-alert-settings footer {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  font-size:13px;
+  padding-block:10px;
+  border-top:1px solid var(--line);
+}
+.alert-rule label {display:flex;align-items:center;gap:10px;flex:1;cursor:pointer;}
+.alert-rule input[type=checkbox] {width:16px;height:16px;margin:0;accent-color:var(--accent);}
+.alert-rule input[type=number] {width:74px; padding:7px; text-align:right;}
+.alert-rule input:disabled {opacity:.55;}
+.alert-rule small,.resource-notices small {display:block;font-size:11px;line-height:1.5;font-variant-numeric:tabular-nums;}
+.alert-rule > small {max-width:24%;text-align:right;}
+.alert-rule > small:empty::before {content:"—";}
+.resource-alert-settings select {margin-left:auto;width:auto;max-width:60%;font-size:12px;padding:8px;}
+.resource-alert-settings footer {padding-bottom:0;justify-content:flex-end;}
+.resource-notices {
+  position:fixed;
+  z-index:50;
+  bottom:20px;
+  right:20px;
+  display:grid;
+  width:min(370px,90vw);
+  max-height:45vh;
+  overflow:auto;
+  gap:8px;
+}
+.resource-notices section {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:14px;
+  border:1px solid var(--attention-edge);
+  border-inline-start:4px solid var(--attention);
+  background:var(--attention-surface);
+  color:var(--ink);
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+.resource-notices small {margin-top:4px;}
+.resource-notices button {padding:6px 9px;font-size:11px;}

@@ -1,6 +1,6 @@
-import type {ProcessRow,GpuReading,ProcessSort} from "./workspace-model";
+import type {ProcessRow,GpuReading,ProcessSort,ProcessExtras} from "./workspace-model";
 
-export interface AppGroup {
+export interface AppGroup extends ProcessExtras {
   id:string;name:string;toolId:string|null;processes:ProcessRow[];
   cpuPercent:number|null;memoryBytes:string;gpu?:GpuReading;
 }
@@ -10,7 +10,9 @@ export const GROUP_PAGE_SIZE=50;
 export const MEMBER_PAGE_SIZE=50;
 export const processGroupId=(row:ProcessRow):string=>row.appId|| (row.toolId?`tool:${row.toolId}`:`process:${row.pid}`);
 const gpuValue=(gpu?:GpuReading):number=>gpu&&(gpu.status==="measured"||gpu.status==="partial")&&gpu.percent!==null&&Number.isFinite(gpu.percent)&&gpu.percent>=0&&gpu.percent<=100?gpu.percent:-1;
-function order(a:{cpuPercent:number|null;memoryBytes:string;gpu?:GpuReading},b:typeof a,sort:ProcessSort):number {
+function order(a:{cpuPercent:number|null;memoryBytes:string;gpu?:GpuReading}&ProcessExtras,b:typeof a,sort:ProcessSort):number {
+  if(sort==="vram")return Number(b.vramBytes??-1)-Number(a.vramBytes??-1);
+  if(sort==="tcp")return (b.tcp?.connections??-1)-(a.tcp?.connections??-1);
   if(sort==="cpu")return (b.cpuPercent??-1)-(a.cpuPercent??-1);
   if(sort==="gpu")return gpuValue(b.gpu)-gpuValue(a.gpu);
   return BigInt(a.memoryBytes)>BigInt(b.memoryBytes)?-1:BigInt(a.memoryBytes)<BigInt(b.memoryBytes)?1:0;
@@ -22,6 +24,16 @@ export function groupProcesses(rows:readonly ProcessRow[],readings:ReadonlyMap<s
     let group=groups.get(id);
     if(!group){group={id,name:row.toolId?names.get(row.toolId)||row.appName||row.name:row.appName||row.name,toolId:row.toolId,processes:[],cpuPercent:0,memoryBytes:"0"};groups.set(id,group);}
     group.processes.push(row);
+    if(row.vramBytes!=null)group.vramBytes=(BigInt(group.vramBytes??0)+BigInt(row.vramBytes)).toString();
+    else group.vramPartial=true;
+    if(row.tcp){
+      const target=group.tcp??={connections:0,measured:0,receivedPerSecond:null,sentPerSecond:null};
+      target.connections+=row.tcp.connections;
+      target.measured+=row.tcp.measured;
+      for(const key of ["receivedPerSecond","sentPerSecond"] as const){
+        if(row.tcp[key]!=null)target[key]=(target[key]??0)+row.tcp[key];
+      }
+    }else group.tcpPartial=true;
     group.memoryBytes=(BigInt(group.memoryBytes)+BigInt(row.memoryBytes)).toString();
     group.cpuPercent=group.cpuPercent===null||row.cpuPercent===null||!Number.isFinite(row.cpuPercent)?null:Math.min(100,group.cpuPercent+row.cpuPercent);
   }

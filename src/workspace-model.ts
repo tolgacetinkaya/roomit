@@ -1,7 +1,9 @@
 export type GpuStatus="measured"|"partial"|"warmingUp"|"noCounter"|"unavailable"|"unsupported"|"noProcess";
 export interface GpuReading {percent:number|null;status:GpuStatus;reason:string;measuredProcesses:number;totalProcesses:number}
-export interface ProcessRow { pid:number; name:string; toolId:string|null; cpuPercent:number|null; memoryBytes:string;gpu?:GpuReading;appId?:string;appName?:string;appCategory?:"ai"|"development"|"other" }
-export type ProcessSort="memory"|"cpu"|"gpu";
+export interface TcpUsage {connections:number;measured:number;receivedPerSecond:number|null;sentPerSecond:number|null}
+export interface ProcessExtras {vramBytes?:string|null;vramPartial?:boolean;tcp?:TcpUsage|null;tcpPartial?:boolean}
+export interface ProcessRow extends ProcessExtras { pid:number; name:string; toolId:string|null; cpuPercent:number|null; memoryBytes:string;gpu?:GpuReading;appId?:string;appName?:string;appCategory?:"ai"|"development"|"other" }
+export type ProcessSort="memory"|"cpu"|"gpu"|"vram"|"tcp";
 export interface NetworkRow {name:string;receivedPerSecond:number|null;sentPerSecond:number|null}
 export function selectNetworkName(adapters: readonly NetworkRow[], selected: string): string {
   if (adapters.some(adapter => adapter.name === selected)) return selected;

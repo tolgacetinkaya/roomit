@@ -25,6 +25,33 @@ schedule or a list of features already available.
 
 ## Local features after 0.5.0
 
+- [AI resource management](AI_INSIGHTS.md#manage-ai-resource-budgets)
+  provides per-tool soft budgets and a separate read-only MCP permission.
+- [Activity periods and estimated costs](AI_INSIGHTS.md#review-activity-and-token-costs)
+  use observed processes and opt-in local usage records.
+- [Repeated dependencies](AI_INSIGHTS.md#compare-installed-packages)
+  compares installed packages across selected projects.
+- [Storage history, recommendations and shareable summaries](AI_INSIGHTS.md#compare-storage-and-share-a-summary)
+  build on comparable manual scans.
+- [Process telemetry](LIVE_RESOURCES.md#process-telemetry) adds supported GPU
+  memory and traffic readings to Live resources.
+
+- [AI model inventory, offline dependency review and local MCP access](AI_INSIGHTS.md)
+  show indexed model files, flag potentially unused direct packages and
+  let users choose what a local AI client can request.
+
+- [AI worktree insights](APP_DATA_SCANS.md#ai-worktree-insights) in Projects
+  measures linked Git checkouts on demand. Tool-specific folder layouts suggest
+  a likely creator. Recent or live usage is separate evidence.
+
+- [Resource and storage alerts](LIVE_RESOURCES.md#resource-and-storage-alerts)
+  use opt-in CPU, RAM, AI GPU and per-volume disk usage limits with configurable
+  duration and notification intervals while Roomit is visible.
+
+- [Local data by type](APP_DATA_SCANS.md#local-data-by-type) explains which
+  filenames and directories matched each AI storage category. Unclassified
+  files remain visible and sizes do not imply recoverable space.
+
 - [Per-tool folder mappings](APP_DATA_SCANS.md#custom-storage-locations) persist
   across restarts and account for nested paths, hard links and offline drives.
 
@@ -37,19 +64,8 @@ schedule or a list of features already available.
 
 | Priority | Idea | What would make it useful |
 | --- | --- | --- |
-| 1 | Explain AI data categories | Distinguish models, history, settings, logs and known regenerable caches. Show the matching rule, evidence and uncertainty. Keep unclassified data explicit. |
-| 2 | Compare scan snapshots | Show which apps and folders grew or shrank, with dates. Compare equivalent scopes and exclusions. Preserve previous measurements when coverage is incomplete. |
-| 3 | Resource and storage thresholds | Optional local alerts while Roomit is open. Separate sustained usage from short spikes and let users control notification frequency. |
-| 4 | Broader platform confidence | Expand CI coverage and reproducible fixtures. Verify Windows packages and exercise first launch, scans and a version-to-version update on a physical MacBook. |
-
-## Explore later
-
-- **Model inventory:** show model files and possible duplicates. Any content
-  hashing would be explicit opt-in; account for hardlinks and shared storage.
-- **GPU memory and per-app networking:** add platform-specific measurements only
-  when coverage and attribution can be explained. Keep unsupported values unknown.
-- **Shareable reports:** optional local export with path redaction and a preview
-  before the user shares anything.
+| 1 | Expand measurement coverage | Confirm GPU and network counters against physical devices. Keep unsupported readings unknown. |
+| 2 | Broader platform confidence | Expand CI coverage and reproducible fixtures. Verify Windows packages and exercise first launch, scans and a version-to-version update on a physical MacBook. |
 
 ## Boundaries
 

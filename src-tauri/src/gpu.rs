@@ -4,11 +4,17 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(windows)] mod windows;
 #[cfg(windows)] pub(crate) use windows::Collector;
-#[cfg(not(windows))]
+#[cfg(any(target_os="macos",test))]
+#[cfg_attr(not(target_os="macos"),allow(dead_code))]
+mod macos;
+#[cfg(target_os="macos")]
+pub(crate) use macos::Collector;
+#[cfg(not(any(windows,target_os="macos")))]
 #[derive(Default)]
 pub(crate) struct Collector;
-#[cfg(not(windows))]
+#[cfg(not(any(windows,target_os="macos")))]
 impl Collector {
+    pub fn dedicated(&mut self) -> HashMap<u32, Option<u64>> { HashMap::new() }
     pub fn sample(&mut self) -> Frame {
         Frame::unavailable(Status::Unsupported, "Per-process GPU measurement is not supported on this platform in this version.")
     }
@@ -18,7 +24,7 @@ impl Collector {
 #[serde(rename_all="camelCase")]
 pub(crate) enum Status {
     Measured, Partial, WarmingUp, NoCounter, Unavailable,
-    #[cfg_attr(windows,allow(dead_code))] // Used by the non-Windows platform provider.
+    #[cfg_attr(any(windows,target_os="macos"),allow(dead_code))]
     Unsupported, NoProcess,
 }
 
@@ -72,7 +78,8 @@ impl Frame {
         let percent = engines.values().copied().fold(0.0, f64::max).clamp(0.0,100.0);
         let partial = measured.len() != total || pids.iter().any(|pid| self.invalid_pids.contains(pid) || incomplete.contains(pid));
         Reading { percent: Some(percent), status: if partial { Status::Partial } else { Status::Measured },
-            reason: if partial { format!("{}/{total} processes have valid GPU measurements. This is a measured lower bound on the busiest engine; missing counters do not mean zero.",measured.len()) }
+            reason: if cfg!(target_os="macos") { format!("Estimated from observed Apple GPU queue time for {}/{total} processes. Concurrent work can overlap.",measured.len()) }
+                else if partial { format!("{}/{total} processes have valid GPU measurements. This is a measured lower bound on the busiest engine; missing counters do not mean zero.",measured.len()) }
                 else { "Busiest GPU engine across measured processes. GPUs and engines are not added together. This is not VRAM.".into() },
             measured_processes: measured.len(), total_processes: total }
     }

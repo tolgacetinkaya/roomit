@@ -6,10 +6,11 @@ use std::{collections::VecDeque, fs, io, path::{Path, PathBuf}};
 #[derive(Default, Serialize)]
 pub(crate) struct Projects {
     pub paths: Vec<PathBuf>,
+    unlocked: Vec<PathBuf>,
     notes: Vec<String>,
 }
 
-/// Locate lockfile roots without opening manifests or contacting registries.
+/// A lockfile is needed for online checks only.
 pub(crate) fn find(root: &Path, exclusions: &Exclusions) -> Result<Projects, String> {
     const MAX_DEPTH: usize = 5;
     const MAX_DIRECTORIES: usize = 512;
@@ -20,23 +21,23 @@ pub(crate) fn find(root: &Path, exclusions: &Exclusions) -> Result<Projects, Str
     let mut entries = 0;
     let mut limited = false;
     let mut read_error = None;
-    let mut saw_manifest = false;
     while let Some((folder, depth)) = queue.pop_front() {
         let inspect = |name: &str| {
             let path = folder.join(name);
             if exclusions.contains(&path) { return Ok(false); }
             match fs::symlink_metadata(&path) {
-                Ok(meta) => Ok(!meta.is_dir()),
+                Ok(meta) => Ok(meta.is_file() && !crate::disk_usage::protected(&meta)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
                 Err(error) => Err(format!("Could not inspect {}: {error}", path.display())),
             }
         };
         let locked_project = (|| {
             if !inspect("package.json")? { return Ok(false); }
-            saw_manifest = true;
             for (_, file) in LOCKFILES {
                 if inspect(file)? { return Ok(true); }
             }
+            result.unlocked.push(folder.clone());
+            result.paths.push(folder.clone());
             Ok(false)
         })();
         match locked_project {
@@ -89,11 +90,7 @@ pub(crate) fn find(root: &Path, exclusions: &Exclusions) -> Result<Projects, Str
     }
     result.paths.sort();
     if result.paths.is_empty() {
-        result.notes.push(if saw_manifest {
-            "Found package.json, but no accompanying npm, pnpm, Yarn or Bun lockfile. If the project shares a workspace lockfile, select the workspace root."
-        } else {
-            "No JavaScript project with package.json and a supported lockfile was found in the folders checked. Choose the folder containing both files."
-        }.into());
+        result.notes.push("No JavaScript project found. Choose a folder containing package.json.".into());
     }
     if limited { result.notes.push("The local folder search reached its limit. Select a more specific folder to search further.".into()); }
     if let Some(error) = read_error { result.notes.push(error); }
@@ -108,6 +105,17 @@ mod tests {
         fs::create_dir_all(root).unwrap();
         fs::write(root.join("package.json"), "{}").unwrap();
         fs::write(root.join("package-lock.json"), r#"{"lockfileVersion":3,"packages":{}}"#).unwrap();
+    }
+
+    #[test]
+    fn manifest_alone_allows_offline_review_and_does_not_hide_locked_children() {
+        let repo = tempfile::tempdir().unwrap();
+        let web = repo.path().join("web");
+        add_project(&web);
+        fs::write(repo.path().join("package.json"), "{}").unwrap();
+        let projects = find(repo.path(), &Exclusions::new(&[], false)).unwrap();
+        assert_eq!(projects.paths, vec![repo.path().to_owned(), web]);
+        assert_eq!(projects.unlocked, vec![repo.path().to_owned()]);
     }
 
     #[test]

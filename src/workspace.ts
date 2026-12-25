@@ -18,6 +18,10 @@ import type { ProcessRow, GpuReading, ProcessSort, NetworkRow } from "./workspac
 import {memoryMode,memoryBreakdown,recordUsage,validPercent} from "./resource-history";
 import type {MemoryMode,UsagePoint} from "./resource-history";
 import {renderResourceCards,memoryText} from "./resource-cards";
+import {installAlerts} from "./alert-panel";
+import {installBudgets, type BudgetRow} from "./budget-panel";
+import {installAgentInsights} from "./agent-insights";
+import {macTelemetry,telemetryCopy} from "./locales/en-telemetry";
 import "./resources.css";
 import { revealActions } from "./reveal";
 import { categoryPanel } from "./storage-insights";
@@ -36,7 +40,7 @@ import type {ProcessTableState} from "./process-table";
 export type WorkspaceView="control"|"tools"|"activity";
 interface InstalledTool {id:string;name:string;kind:string;installations:string[];dataPaths:string[];evidence:string[];sharesCodexStorage?:boolean}
 interface Inventory {tools:InstalledTool[];supportedCount:number;warnings:string[]}
-interface Snapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;memoryTotal:string;memoryAvailable?:string;memoryInstalled?:string|null;processes:ProcessRow[];appGpu?:{appId:string;reading:GpuReading}[];networks:NetworkRow[];gpuStatus:string;gpuAi?:GpuReading;gpuTools?:{toolId:string;reading:GpuReading}[];appNetworkStatus:string}
+interface Snapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;memoryTotal:string;memoryAvailable?:string;memoryInstalled?:string|null;processes:ProcessRow[];appGpu?:{appId:string;reading:GpuReading}[];networks:NetworkRow[];gpuStatus:string;gpuAi?:GpuReading;gpuTools?:{toolId:string;reading:GpuReading}[];appNetworkStatus:string;gpuSharedBytes?:string|null}
 const el=(tag:string,text="",cls=""):HTMLElement=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 const percent=(n:number|null)=>n===null?"Measuring…":`${n.toLocaleString("en-US",{maximumFractionDigits:1})}%`;
 const rate=(n:number|null)=>n===null?"Measuring…":`${formatBytes(Math.max(0,Math.round(n)).toString())}/s`;
@@ -79,6 +83,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   let samplingGeneration = 0;
   function interruptSampling() {
     observations.clear();
+    alerts.clearResources();
     pendingBreak = true;
     samplingGeneration++;
   }
@@ -92,30 +97,46 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   const showingDocker=()=>current==="activity"&&resourceView==="docker";
   const syncDocker=()=>docker.update(showingDocker()&&!document.hidden,paused);
   const visible=()=>["control","tools","activity"].includes(current)&&!document.hidden&&!showingDocker();
+  const alerts=installAlerts(()=>{redrawCharts();void poll();});
+  const budgets=installBudgets();
+  const agents=installAgentInsights();
+  const shouldSample=()=>!paused&&!document.hidden&&(visible()||alerts.needsResources);
   async function discover():Promise<void>{
     if(inventoryBusy)return;inventoryBusy=true;inventoryError="";renderTools();
     try{inventory=await invoke<Inventory>("discover_ai_tools");document.querySelector("#installed-count")!.textContent=String(inventory.tools.length);}
     catch(e){inventoryError=String(e);}finally{inventoryBusy=false;renderTools();updateCoverage();}
   }
   async function poll():Promise<void>{
-    clearTimeout(timer);if(!visible()||paused||monitorBusy||!isTauri())return;monitorBusy=true;
+    clearTimeout(timer);if(!shouldSample()||monitorBusy||!isTauri())return;monitorBusy=true;
     const generation = samplingGeneration;
-    try{const next=await invoke<Snapshot & DeviceSample>("resource_snapshot",{includeDevices:showingDevices()});if(!visible()||paused||generation!==samplingGeneration)return;snapshot=next;monitorError="";
+    try{const next=await invoke<Snapshot & DeviceSample & {budgets?:BudgetRow[]}>("resource_snapshot",{includeDevices:showingDevices()});if(!shouldSample()||generation!==samplingGeneration)return;snapshot=next;monitorError="";
+      budgets.sample(next.budgets,next.sampledAtMs);
+      agents.sample(next);
       const ram=memoryBreakdown(snapshot.memoryTotal,snapshot.memoryUsed,snapshot.memoryAvailable),gpu=snapshot.gpuAi;
       const at=snapshot.sampledAtMs;
       observeToolMemory(observations, at, snapshot.processes);
       if(at>(history[history.length-1]?.at||0)){
-        history=recordUsage(history,{at,cpu:validPercent(snapshot.cpuPercent),ram:ram?.usedPercent??null,gpu:gpu&&(gpu.status==="measured"||gpu.status==="partial")?validPercent(gpu.percent):null,gpuPartial:gpu?.status==="partial",breakBefore:pendingBreak});pendingBreak=false;
+        const point={at,cpu:validPercent(snapshot.cpuPercent),ram:ram?.usedPercent??null,gpu:gpu&&(gpu.status==="measured"||gpu.status==="partial")?validPercent(gpu.percent):null,gpuPartial:gpu?.status==="partial",breakBefore:pendingBreak};
+        history=recordUsage(history,point);
+        alerts.sample(point);
+        pendingBreak=false;
       }
       updateLive();}
-    catch(e){if(visible()&&!paused&&generation===samplingGeneration){interruptSampling();monitorError=String(e);history=recordUsage(history,{at:Date.now(),cpu:null,ram:null,gpu:null,gpuPartial:false,breakBefore:true});updateLive();}}finally{monitorBusy=false;if(visible()&&!paused)timer=setTimeout(()=>void poll(),2000);}
+    catch(e){if(shouldSample()&&generation===samplingGeneration){interruptSampling();monitorError=String(e);history=recordUsage(history,{at:Date.now(),cpu:null,ram:null,gpu:null,gpuPartial:false,breakBefore:true});updateLive();}}finally{monitorBusy=false;if(shouldSample())timer=setTimeout(()=>void poll(),2000);}
   }
-  document.addEventListener("visibilitychange",()=>{syncDocker();clearTimeout(timer);if(!visible())interruptSampling();else {updateLive();void poll();}});
+  function syncMonitoring() {
+    syncDocker();
+    alerts.sync(paused);
+    clearTimeout(timer);
+    if(!shouldSample())interruptSampling();
+    else void poll();
+  }
+  document.addEventListener("visibilitychange",()=>{syncMonitoring();updateLive();});
   let resizeFrame=0;window.addEventListener("resize",()=>{cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>updateLive());});
   function redrawCharts():void {
     if (!metrics) return;
     const running = new Set(snapshot?.processes.map(p => p.toolId).filter(Boolean)).size;
-    metrics.replaceChildren(renderResourceCards(snapshot,history,displayMode,monitorError,running));
+    metrics.replaceChildren(renderResourceCards(snapshot,history,displayMode,monitorError,running,false,alerts.rules));
   }
   window.addEventListener("roomit-theme-change", redrawCharts);
   function updateLive():void{
@@ -125,6 +146,8 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     redrawCharts();
     updateNetwork();
     const state=toolState();
+    const shared=container.querySelector<HTMLElement>(".gpu-shared-memory");
+    if(shared)shared.textContent=telemetryCopy.shared(state==="live"&&snapshot?.gpuSharedBytes?formatMemory(snapshot.gpuSharedBytes):telemetryCopy.unknown);
     if(current==="activity"&&resourceView==="editors")editors.update(snapshot,displayMode,monitorError,paused,pendingBreak);
     if(showingDevices())devices.update(snapshot,displayMode,monitorError,paused,pendingBreak);
     if(sampleLabel)sampleLabel.textContent=state==="live"&&snapshot?`Latest sample ${new Date(snapshot.sampledAtMs).toLocaleTimeString("en-US")} · Every 2 seconds`:state==="unavailable"?`Measurement unavailable: ${monitorError}`:state==="paused"?"Live monitoring paused.":"Collecting first sample…";
@@ -209,7 +232,8 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
         const bytes = el("div","","tool-storage");
         bytes.append(el("span",label),el("strong",size));
         body.append(bytes);
-        if(report?.breakdown?.[tool.id])body.append(categoryPanel(tool.id,report));
+        const data=report?.breakdown?.[owner];
+        if(data && Object.keys(data.categories).length)body.append(categoryPanel(data));
         const actions=el("div","","tool-scan-actions");
         if(scanTool){
           const scan=document.createElement("button");scan.type="button";scan.className="secondary";
@@ -246,9 +270,10 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       const notes=document.createElement("details");
       notes.className="catalog-note";
       notes.append(el("summary","About these measurements"),processGpuNote,el("p","Group totals include all processes. CPU is a share of device capacity. RAM can include pages shared by multiple processes.","hint"));
+      notes.append(el("p",telemetryCopy.vramHint,"hint"),el("p",telemetryCopy.tcpHint,"hint"));
       processes.append(processTable.element,notes);
     }
-    processGpuNote!.textContent=gpuNote()+" Groups show their busiest GPU engine; child GPU percentages may not add up to the group value.";
+    processGpuNote!.textContent=macTelemetry?telemetryCopy.macGpu:gpuNote()+" Groups show their busiest GPU engine; child GPU percentages may not add up to the group value.";
     const gpuReadings=new Map((snapshot.appGpu||[]).map(g=>[g.appId,g.reading]));
     for(const gpu of snapshot.gpuTools||[])if(!gpuReadings.has(`tool:${gpu.toolId}`))gpuReadings.set(`tool:${gpu.toolId}`,gpu.reading);
     processTable.update({groups:groupProcesses(snapshot.processes,gpuReadings,toolNames),query:processQuery,scope,sort:processSort,totalMemory:snapshot.memoryTotal,mode:displayMode,error:monitorError});
@@ -308,7 +333,14 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     for(const [value,text]of [["capacity","GiB / MiB"],["percent","Percent"],["both","Capacity + percent"]])mode.add(new Option(text,value));mode.value=displayMode;
     mode.title="RAM display for cards, tools, and processes. Percentages use the system total. Your preference is saved on this device.";
     mode.onchange=()=>{displayMode=memoryMode(mode.value);try{localStorage.setItem("roomit-ram-display",displayMode);}catch{}updateLive();};label.append(mode);controls.append(label);
-    const pause=document.createElement("button");pause.type="button";pause.className="text-button";pause.textContent=paused?"Resume monitoring":"Pause monitoring";pause.disabled=!isTauri();pause.onclick=()=>{paused=!paused;interruptSampling();syncDocker();pause.textContent=paused?"Resume monitoring":"Pause monitoring";clearTimeout(timer);updateLive();if(!paused)void poll();};controls.append(pause);liveHeader.append(controls);
+    const pause=document.createElement("button");pause.type="button";pause.className="text-button";pause.textContent=paused?"Resume monitoring":"Pause monitoring";pause.disabled=!isTauri();
+    pause.onclick=()=>{
+      paused=!paused;
+      syncMonitoring();
+      pause.textContent=paused?"Resume monitoring":"Pause monitoring";
+      updateLive();
+    };
+    controls.append(pause);liveHeader.append(controls);
     if(current==="activity"){
       const views=el("div","","view-switch docker-switch");
       views.setAttribute("role","group");views.setAttribute("aria-label",dockerCopy.views);
@@ -319,10 +351,10 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
         tab.append(text);
         tab.onclick=()=>{
           if(resourceView===view)return;
-          if(resourceView==="docker"||view==="docker")interruptSampling();
+          if(!alerts.needsResources&&(resourceView==="docker"||view==="docker"))interruptSampling();
           resourceView=view;clearTimeout(timer);render();
           container.querySelector<HTMLButtonElement>('.docker-switch [aria-pressed="true"]')?.focus();
-          if(visible())void poll();
+          if(shouldSample())void poll();
         };
         views.append(tab);
       }
@@ -353,7 +385,11 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     } else {
       const panel=el("section","","activity-panel panel"),heading=el("div","","panel-heading");const title=el("h2",scope==="all"?"Running apps and processes":scope==="ai"?"Running AI apps":"Running AI & development apps");heading.append(title);
       const filters=el("div","","activity-filters");const search=document.createElement("input");search.type="search";search.placeholder="Search Chrome, Docker, tool, or PID…";search.setAttribute("aria-label","Search processes");search.value=processQuery;search.oninput=()=>{processQuery=search.value;processState.page=0;renderProcesses();};
-      const sort=document.createElement("select");sort.setAttribute("aria-label","Process sort order");sort.add(new Option("RAM: high to low","memory"));sort.add(new Option("CPU: high to low","cpu"));sort.add(new Option("GPU: high to low","gpu"));sort.value=processSort;sort.onchange=()=>{processSort=sort.value as ProcessSort;processState.page=0;renderProcesses();};
+      const sort=document.createElement("select");sort.setAttribute("aria-label","Process sort order");sort.add(new Option("RAM: high to low","memory"));sort.add(new Option("CPU: high to low","cpu"));sort.add(new Option("GPU: high to low","gpu"));
+      if(!macTelemetry)sort.add(new Option(telemetryCopy.byVram,"vram"));
+      else heading.append(el("small","","hint gpu-shared-memory"));
+      sort.add(new Option(telemetryCopy.byTcp,"tcp"));
+      sort.value=processSort;sort.onchange=()=>{processSort=sort.value as ProcessSort;processState.page=0;renderProcesses();};
       const filter=document.createElement("select");filter.setAttribute("aria-label","Process scope");filter.add(new Option("AI & development","workspace"));filter.add(new Option("AI only","ai"));filter.add(new Option("All processes","all"));filter.value=scope;filter.onchange=()=>{scope=processScope(filter.value);title.textContent=scope==="all"?"Running apps and processes":scope==="ai"?"Running AI apps":"Running AI & development apps";try{localStorage.setItem("roomit-process-scope",scope);}catch{}processState.page=0;renderProcesses();};filters.append(search,sort,filter);
       processes=el("div");panel.append(heading,filters,processes);
       const networks=el("section","","network-list"),label=document.createElement("label");
@@ -365,9 +401,22 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       networkSelect.onchange=()=>{networkName=networkSelect!.value;updateNetwork();};label.append(networkSelect);
       networkReading=el("div","","network-rates");networkStatus=el("p","","hint");
       networks.append(networkHeading,label,networkReading,networkStatus);
-      container.append(panel,networks);
+      container.append(panel,agents.panel,networks);
     }
     updateLive();
   }
-  return {coverage,show(view,nextReport,nextGroups){const changed=current!==view||report!==nextReport||groups!==nextGroups;current=view;if(!visible())interruptSampling();report=nextReport;groups=nextGroups;container.hidden=!["control","tools","activity"].includes(view);if(changed)render();clearTimeout(timer);if(visible()&&isTauri()){if(!inventory&&!inventoryBusy)void discover();void poll();}}};
+  return {coverage,show(view,nextReport,nextGroups){
+    const changed=current!==view||report!==nextReport||groups!==nextGroups;
+    current=view;
+    alerts.button.hidden=view!=="activity";
+    budgets.trigger.hidden=view!=="activity";
+    alerts.sync(paused);
+    if(!shouldSample())interruptSampling();
+    report=nextReport;groups=nextGroups;
+    container.hidden=!["control","tools","activity"].includes(view);
+    if(changed)render();
+    clearTimeout(timer);
+    if(visible()&&isTauri()&&!inventory&&!inventoryBusy)void discover();
+    if(shouldSample())void poll();
+  }};
 }

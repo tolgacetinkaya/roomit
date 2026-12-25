@@ -123,6 +123,31 @@ are logical bytes, not physical or reclaimable space. The result stays in
 memory and does not replace the saved file scan. Cancel keeps the previous
 snapshot. Use **Refresh disk usage** after folder or exclusion changes.
 
+## Resource and storage alerts
+
+Go to **Live resources → Alerts**. Turn on any combination of CPU, RAM, AI GPU
+and disk space, set each limit from 1 to 100 percent and choose **Save alerts**.
+All rules start off. Settings are stored on this device. Alert history is
+session-only. A card marked **At limit** shows the latest sample. The in-app
+notice waits for sustained readings at or above the limit.
+
+- CPU and RAM cover the device. GPU covers measured local AI processes only.
+  Partial GPU readings can trigger an alert when their lower bound reaches the
+  limit. Missing readings never count as zero or trigger an alert.
+- Disk space means capacity used on each local volume. A single limit applies
+  to each volume separately. The dialog shows the highest reading. Hover over
+  it for individual readings. Capacity checks run about every ten seconds
+  without scanning files. Disconnecting a drive resets its observation.
+- **Sustained for** applies to all rules. Choose 10 or 30 seconds, or 1, 2 or
+  5 minutes. **Time between alerts** limits new notifications independently
+  per resource and volume. Choose every new episode or 5, 15 or 60 minutes.
+  The defaults are 30 seconds and 5 minutes. Dismissing a notification silences
+  that episode. It also clears automatically when usage falls below the limit.
+- Enabled alerts continue across tabs while Roomit is visible. Hiding the
+  window, pausing monitoring or losing readings breaks continuity. Resume
+  monitoring for a fresh observation. There is no background service, OS
+  notification, file deletion or process control.
+
 ## Virtual devices
 
 Open **Live resources → Virtual devices**. The first visit reads local device
@@ -154,3 +179,31 @@ once, with shared images first. Allocated bytes can include shared filesystem
 blocks and do not predict reclaimable space. Cancel retains the last completed
 view. Device measurements stay in memory and leave the saved file scan intact.
 Refresh disk usage after changing exclusions or running a device.
+
+## Process telemetry
+
+Expand an application group for individual processes. On Windows the VRAM
+column shows dedicated allocations from GPU Process Memory counters.
+Shared allocations can appear in more than one process. TCP connection
+counts include established IPv4 and IPv6 sockets. Rates require active
+Windows EStats counters and consecutive observations. Roomit does not
+enable counters or change system settings. UDP, short-lived connections
+and connections without counters can be missing. Up to 1,024 connections
+are queried for rates per sample. Local traffic can be included.
+
+On Apple silicon the local preview checks the Apple GPU driver registry
+for system memory in use. This is a device-wide reading from the shared
+memory pool. It cannot be attributed to individual applications. The Mac
+table omits dedicated VRAM. It estimates per-process GPU time from changes
+in observed command queue counters. Parallel queues may overlap. A change
+in queue count, reset, missing counter or new PID prevents that sample
+from being used as a normal measurement. Driver properties vary by OS.
+
+The macOS sampler reads established TCP connections from nettop. A rate
+requires two valid cumulative readings for the same process and socket.
+No endpoints are exposed to the UI or to MCP. These probes run without
+privilege elevation. Missing or unexpected output stays unavailable.
+Physical Apple silicon validation is still pending.
+
+See [AI insights](AI_INSIGHTS.md) for soft budgets, agent activity periods
+and estimated token costs.

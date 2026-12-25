@@ -12,7 +12,7 @@ pub struct Verified { pub matches:Vec<Vec<String>>, pub skipped:usize }
 #[derive(Clone, Serialize)]
 pub struct Progress { file:usize, count:usize, percent:f64 }
 
-fn candidate(path:&Path)->bool {
+pub(crate) fn candidate(path:&Path)->bool {
     if path.extension().and_then(|s|s.to_str()).is_some_and(|s|["gguf","safetensors","onnx"].iter().any(|ext|s.eq_ignore_ascii_case(ext))) { return true; }
     path.parent().is_some_and(|p|p.ends_with("models/blobs"))
         && path.file_name().and_then(|s|s.to_str()).and_then(|s|s.strip_prefix("sha256-"))

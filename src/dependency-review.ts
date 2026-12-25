@@ -119,7 +119,59 @@ const intro = element("p", copy.intro, "hint");
 const body = element("div");
 const status = element("p", "", "hint");
 status.setAttribute("role", "status");
-function showProject(target: HTMLElement, path: string) {
+type UsageReport = {
+  checked: number;
+  files: number;
+  skipped: number;
+  partial: boolean;
+  candidates: Array<{name: string, section: "dependencies" | "devDependencies"}>;
+};
+
+function usageReview(path: string) {
+  const section = element("div", "", "dependency-check");
+  const status = element("p", "", "hint");
+  status.setAttribute("role", "status");
+  const result = element("div");
+  const scan = button(copy.local, async () => {
+    scan.disabled = true;
+    status.textContent = copy.analyzing;
+    result.replaceChildren();
+    try {
+      const data = await invoke<UsageReport>("unused_dependencies", { path });
+      const count = data.candidates.length;
+      status.textContent = count ? copy.possible(count) : !data.checked ? copy.noEligible
+        : data.partial && !data.files ? copy.noSource : copy.noCandidates;
+      result.append(element("p", copy.usageSummary(data.checked, data.files), "hint"));
+      if (data.skipped) result.append(element("p", copy.skipped, "dependency-partial"));
+      if (!count) return;
+      result.append(element("p", copy.caution, "hint"));
+      const list = element("ul", "", "dependency-findings dependency-unused");
+      let shown = 0;
+      const more = button(copy.more, append);
+      function append() {
+        const end = Math.min(shown + 12, count);
+        for (const item of data.candidates.slice(shown, end)) {
+          const row = element("li");
+          row.append(element("strong", item.name),
+            element("span", item.section === "dependencies" ? copy.runtime : copy.development, "dependency-status"));
+          list.append(row);
+        }
+        shown = end;
+        more.hidden = shown >= count;
+      }
+      append();
+      result.append(list, more);
+    } catch (error) {
+      status.textContent = String(error);
+    } finally {
+      scan.disabled = false;
+    }
+  });
+  section.append(element("p", copy.offline, "hint"), scan, status, result);
+  return section;
+}
+
+function showProject(target: HTMLElement, path: string, locked: boolean) {
   const projectName = element("h4", pathName(path));
   const report = element("div");
   const folder = element("details", "", "dependency-folder");
@@ -153,7 +205,9 @@ function showProject(target: HTMLElement, path: string) {
   controls.append(element("p", copy.disclosure, "hint"), check);
   const heading = element("div", "", "dependency-project-heading");
   heading.append(projectName, folder);
-  target.replaceChildren(heading, controls, message, report, recheck);
+  target.replaceChildren(heading, usageReview(path));
+  if (locked) target.append(controls, message, report, recheck);
+  else target.append(element("p", copy.noLock, "hint"));
 }
 
 async function selectProject(path: string) {
@@ -163,7 +217,7 @@ async function selectProject(path: string) {
   panel.focus({preventScroll: true});
   panel.scrollIntoView({block: "start"});
   try {
-    const { paths, notes } = await invoke<{paths: string[], notes: string[]}>("find_dependency_projects", {path});
+    const { paths, notes, unlocked } = await invoke<{paths: string[], notes: string[], unlocked: string[]}>("find_dependency_projects", {path});
     if (!body.contains(selection)) return;
     status.textContent = "";
     intro.hidden = paths.length > 0;
@@ -174,8 +228,9 @@ async function selectProject(path: string) {
       return;
     }
     const review = element("div");
+    const show = (project: string) => showProject(review, project, !unlocked.includes(project));
     if (paths.length === 1) {
-      showProject(review, paths[0]);
+      show(paths[0]);
     } else {
       const label = element("label", copy.pick);
       const options = element("select");
@@ -184,7 +239,7 @@ async function selectProject(path: string) {
       options.append(placeholder);
       for (const candidate of paths) options.append(new Option(candidate, candidate));
       options.onchange = () => {
-        if (options.value) showProject(review, options.value);
+        if (options.value) show(options.value);
         else review.replaceChildren();
       };
       label.append(options);

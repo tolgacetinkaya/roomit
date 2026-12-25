@@ -8,6 +8,8 @@ pub struct Bucket {
     #[serde(with = "bytes")]
     pub bytes: u64,
     pub locations: BTreeSet<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rules: BTreeMap<String, u64>,
 }
 
 pub(crate) mod bytes {
@@ -37,27 +39,46 @@ pub fn category_roots() -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-fn classify(tool: &str, relative: &Path) -> (&'static str, Option<PathBuf>) {
-    let mut parts = relative.iter();
-    let first = parts.next().and_then(|p| p.to_str()).unwrap_or("");
+fn classify(tool: &str, root: &Path, relative: &Path, path: &Path) -> (&'static str, &'static str) {
+    let first = relative.iter().next().and_then(|p| p.to_str()).unwrap_or("");
     let file = relative.file_name().and_then(|p| p.to_str()).unwrap_or("");
-    let jsonl = file.ends_with(".jsonl");
-    if tool == "claude-code" && first == "projects" && jsonl {
-        if let Some(project)=parts.next() {
-            let inside:Vec<_>=parts.collect();
-            if inside.len()==1 || inside.iter().any(|s|*s=="subagents") {
-                return ("chats", Some(Path::new(first).join(project)));
-            }
-        }
+    if session_file(tool, relative) {
+        return ("chats", "sessions");
     }
-    if relative == Path::new("history.jsonl") || (tool == "codex" && matches!(first, "sessions" | "archived_sessions") && (jsonl || file.ends_with(".jsonl.zst"))) { return ("chats", None); }
-    if matches!(first, "log" | "logs" | "debug") || file.ends_with(".log")
-        || (tool == "codex" && first == file && file.starts_with("logs_") && (file.ends_with(".sqlite") || file.ends_with(".sqlite-wal") || file.ends_with(".sqlite-shm"))) {
-        return ("logs", None);
+    if matches!(tool, "codex" | "claude-code") && relative == Path::new("history.jsonl") {
+        return ("chats", "history");
     }
-    if matches!(first, "cache" | "caches" | ".cache" | "Cache" | "GPUCache" | "Code Cache")
-        || relative.starts_with("plugins/cache") { return ("cache", None); }
-    ("other", None)
+    // Model weights can live inside cache folders. Prefer specific evidence.
+    if crate::models::candidate(path) {
+        return ("models", if path.extension().is_some() { "modelFile" } else { "modelBlob" });
+    }
+    if matches!((tool, relative.to_str()),
+        ("codex", Some("config.toml")) |
+        ("claude-code" | "gemini", Some("settings.json")) |
+        ("opencode", Some("opencode.json" | "opencode.jsonc"))) {
+        return ("settings", "settingsFile");
+    }
+    if tool == "codex" && relative == Path::new(file) && file.starts_with("logs_")
+        && (file.ends_with(".sqlite") || file.ends_with(".sqlite-wal") || file.ends_with(".sqlite-shm")) {
+        return ("logs", "logDatabase");
+    }
+    if file.ends_with(".log") { return ("logs", "logFile"); }
+    if root.ends_with("Library/Logs/com.openai.codex") {
+        return ("logs", "logRoot");
+    }
+    let in_folder = relative.iter().nth(1).is_some();
+    if in_folder && matches!(first, "log" | "logs" | "Logs" | "debug") {
+        return ("logs", "logFolder");
+    }
+    if in_folder && (matches!(first, "cache" | "caches" | ".cache" | "Cache" | "Caches" | "GPUCache" | "Code Cache")
+        || relative.parent().is_some_and(|parent| parent.starts_with("plugins/cache"))) {
+        return ("cache", "cacheFolder");
+    }
+    if root.ends_with("Library/Caches/Codex") || root.ends_with("Library/Caches/com.openai.chat")
+        || root.ends_with(".cache/opencode") || root.ends_with(".cache/lm-studio") {
+        return ("cache", "cacheRoot");
+    }
+    ("other", "unmatched")
 }
 
 pub(crate) fn session_file(tool: &str, relative: &Path) -> bool {
@@ -82,26 +103,31 @@ pub fn record(data: &mut Breakdown, roots: &[(PathBuf, String)], entry: &SizedEn
     let path = Path::new(&entry.path);
     for (root, tool) in roots {
         let Ok(relative) = path.strip_prefix(root) else { continue };
-        if !matches!(tool.as_str(),"gemini"|"codex"|"claude-code") {return false;}
-        if tool=="gemini" {return entry.kind==EntryKind::File && session_file(tool,relative);}
         let info = data.entry(tool.clone()).or_default();
         if entry.kind != EntryKind::File {
             if relative.as_os_str().is_empty() && entry.size_complete {info.covered_roots.insert(root.clone());}
             break;
         }
-        let (category, project) = classify(tool, relative);
+        let (category, rule) = classify(tool, root, relative, path);
         let bucket = info.categories.entry(category.into()).or_default();
         bucket.bytes += entry.logical_bytes;
+        if let Some(count) = bucket.rules.get_mut(rule) {
+            *count += 1;
+        } else {
+            bucket.rules.insert(rule.into(), 1);
+        }
         // Reveal a stable top-level folder, even when it contains millions of files.
-        let location = if category == "other" {
+        let location = if matches!(rule, "unmatched" | "cacheRoot" | "logRoot")
+            || (matches!(category, "models" | "logs") && relative.iter().nth(1).is_none()) {
             root.clone()
         } else if relative.starts_with("plugins/cache") { root.join("plugins/cache") }
         else { root.join(relative.iter().next().unwrap()) };
         bucket.locations.insert(location);
-        if let Some(project) = project {
+        if rule == "sessions" && tool == "claude-code" {
+            let project: PathBuf = relative.iter().take(2).collect();
             info.projects.entry(root.join(project)).or_default().bytes += entry.logical_bytes;
         }
-        return category == "chats" && session_file(tool,relative);
+        return rule == "sessions";
     }
     false
 }
@@ -109,6 +135,35 @@ pub fn record(data: &mut Breakdown, roots: &[(PathBuf, String)], entry: &SizedEn
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rules_only_use_names_and_session_layouts() {
+        let blob = format!("models/blobs/sha256-{}", "a".repeat(64));
+        for (tool, file, expected) in [
+            ("ollama", blob.as_str(), ("models", "modelBlob")),
+            ("ollama", "models/blobs/sha256-bad", ("other", "unmatched")),
+            ("lmstudio", "Cache/a.GGUF", ("models", "modelFile")),
+            ("codex", "archived_sessions/a.jsonl.zst", ("chats", "sessions")),
+            ("gemini", "tmp/a/chats/session-b.json", ("chats", "sessions")),
+            ("claude-code", "projects/a/b/subagents/c.jsonl", ("chats", "sessions")),
+            ("codex", "history.jsonl", ("chats", "history")),
+            ("codex", "auth.json", ("other", "unmatched")),
+            ("codex", "config.toml", ("settings", "settingsFile")),
+            ("codex", "project/config.toml", ("other", "unmatched")),
+            ("gemini", "settings.json", ("settings", "settingsFile")),
+            ("opencode", "opencode.jsonc", ("settings", "settingsFile")),
+            ("opencode", "opencode.db", ("other", "unmatched")),
+            ("cursor", "GPUCache/data", ("cache", "cacheFolder")),
+            ("codex", "logs_2.sqlite-wal", ("logs", "logDatabase")),
+        ] {
+            assert_eq!(classify(tool, Path::new("/test"), Path::new(file), Path::new(file)), expected, "{file}");
+        }
+        for (folder, category) in [("Library/Caches/com.openai.chat", "cache"), ("Library/Logs/com.openai.codex", "logs")] {
+            let root = Path::new(folder);
+            assert_eq!(classify("codex", root, Path::new("data"), &root.join("data")).0, category);
+        }
+        let old: Bucket = serde_json::from_str(r#"{"bytes":"5","locations":[]}"#).unwrap();
+        assert!(old.rules.is_empty());
+    }
     #[test]
     fn classifies_by_location_and_counts_each_file_once() {
         let root = PathBuf::from("/test/.claude");
@@ -118,10 +173,10 @@ mod tests {
             record(&mut data, &roots, &SizedEntry { path: root.join(path).to_string_lossy().into_owned(), kind: EntryKind::File, logical_bytes: 9, size_complete: true });
         }
         let info = &data["claude-code"];
-        assert_eq!(info.categories["other"].bytes, 18);
+        assert_eq!(info.categories["other"].bytes, 9);
+        assert_eq!(info.categories["settings"].rules["settingsFile"], 1);
         assert_eq!(info.projects[&root.join("projects/demo")].bytes, 9);
         assert_eq!(info.categories.values().map(|v| v.bytes).sum::<u64>(), 45);
-        assert_eq!(classify("codex", Path::new("archived_sessions/a.jsonl")).0, "chats");
-        assert_eq!(classify("codex", Path::new("auth.json")).0, "other");
+        assert_eq!(info.categories["chats"].rules["sessions"], 1);
     }
 }

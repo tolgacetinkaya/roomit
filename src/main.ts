@@ -27,6 +27,7 @@ import { installFreshness } from "./freshness";
 import "./styles.css";
 import "./workspace.css";
 import { installWorkspace } from "./workspace";
+import { installMcp } from "./mcp-panel";
 import { installShell } from "./shell";
 import "./shell.css";
 import {installUpdates} from "./updates";
@@ -40,7 +41,9 @@ import {pathName,pathKey} from "./groups";
 import {revealActions} from "./reveal";
 import type {ProjectDiscovery} from "./project-context";
 import {dependencyButton, dependencyPanel} from "./dependency-review";
+import {duplicatePanel} from "./duplicate-panel";
 import {projectCopy} from "./locales/en-projects";
+import {worktreePanel} from "./worktree-panel";
 
 function element<T extends HTMLElement>(selector: string): T {
   const result = document.querySelector<T>(selector);
@@ -77,6 +80,8 @@ const diskSelect = element<HTMLSelectElement>("#disk-select");
 const diskInfo = element<HTMLDivElement>("#disk-info");
 const toggleScan = element<HTMLButtonElement>("#toggle-scan");
 const openMap = element<HTMLButtonElement>("#open-map");
+const mcpAccess = installMcp(openMap);
+const duplicates = duplicatePanel();
 openMap.textContent = storageCopy.explore;
 openMap.addEventListener("click", () => navigate("ai"));
 const rootsLabel = element<HTMLParagraphElement>("#computer-roots");
@@ -102,6 +107,7 @@ let diskRequest = 0;
 let exclusions: ReturnType<typeof installExclusions> | undefined;
 let archive:ReturnType<typeof installArchive>|undefined;
 let editorBusy=false;
+let worktrees:ReturnType<typeof worktreePanel>|undefined;
 const updates = installUpdates(() => editorBusy || Boolean(archive?.busy()) || Boolean(activeScan) || restoring || preparingRescan, updateControls);
 const scanMode = (): ScanMode => (modeInputs.find((radio) => radio.checked)?.value || "folder") as ScanMode;
 const target = () => scanTarget(scanMode(), input.value, diskSelect.value, disks, rootsLoading, aiToolSelect.value);
@@ -111,6 +117,7 @@ function updateControls(): void {
   const scanBusy = editorBusy || Boolean(archive?.busy()) || Boolean(activeScan) || pickingFolder || restoring || preparingRescan || updates.busy();
   exclusions?.update(scanBusy);
   archive?.sync();
+  worktrees?.sync();
   const busy = scanBusy || Boolean(exclusions?.busy);
   const mode = scanMode();
   folderTarget.hidden = mode !== "folder"; computerTarget.hidden = mode !== "computer";
@@ -267,6 +274,7 @@ let largeMode:"all"|"archive"="all";
 const inArchive=()=>currentView==="largest" && largeMode==="archive";
 const archiveBlocked=()=>editorBusy||Boolean(activeScan)||pickingFolder||restoring||preparingRescan||updates.busy()||Boolean(exclusions?.busy)||!exclusions?.ready;
 archive=installArchive(archiveBlocked,updateControls);
+worktrees=worktreePanel(()=>archiveBlocked()||Boolean(archive?.busy()),busy=>{editorBusy=busy;updateControls();});
 const largeNav=document.createElement("div");largeNav.className="view-switch archive-nav";
 largeNav.setAttribute("role","group");largeNav.setAttribute("aria-label",archiveCopy.tabs);
 for(const [value,label] of [["all",archiveCopy.all],["archive",archiveCopy.candidates]] as const){
@@ -308,6 +316,7 @@ function renderScanLayout(): void {
   const expanded = settingsExpanded || needsExclusionSetup;
   const aiView=currentView==="ai" || currentView==="control";
   openMap.hidden = currentView !== "control" || !lastReport;
+  mcpAccess.hidden = currentView !== "control" || !isTauri();
   element("#quick-ai-scan").textContent = isInspectionView()?inspectionCopy.chooseScope:currentView==="ai"?"Scan all AI tools":"Scan AI data";
   const alreadyScannedAll=lastReport?.scope==="ai" && !lastReport.aiToolId;
   element("#quick-ai-scan").hidden = inArchive() || (isInspectionView() && (expanded || running)) || (aiView && (expanded || running || Boolean(lastReport && (currentView==="control" || alreadyScannedAll))));
@@ -456,7 +465,8 @@ function renderCurrent(tool?: string): void {
     const help=document.createElement("details");help.className="project-help";
     const helpTitle=document.createElement("summary");helpTitle.textContent=projectCopy.workspaceHelp;
     const evidence=document.createElement("p");evidence.textContent=projectCopy.workspaceEvidence;
-    help.append(helpTitle,evidence);panel.append(help);results.prepend(panel);results.append(dependencyPanel);
+    help.append(helpTitle,evidence);panel.append(help);
+    results.prepend(worktrees!.show(query),panel);results.append(dependencyPanel,duplicates);
     for(const row of results.querySelectorAll<HTMLDetailsElement>("details[data-project-row]")){
       row.open=expandedProjects.has(row.dataset.projectRow);
       if(focusedProject===row.dataset.projectRow)row.querySelector("summary")?.focus({preventScroll:true});

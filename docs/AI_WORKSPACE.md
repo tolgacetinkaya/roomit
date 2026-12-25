@@ -39,7 +39,8 @@ ownership simply by descent. Unrecognized processes stay in the general list.
 Network rates use cumulative adapter deltas and a baseline per adapter. New,
 reset or disconnected interfaces produce unknown rates. The user selects an
 adapter; virtual/VPN interfaces are not summed into a misleading device total.
-There is no per-app traffic or LAN/internet distinction in this phase.
+The process table separately shows observed TCP activity where available.
+It does not split LAN and internet traffic.
 
 ### Windows GPU (0.2.0)
 
@@ -67,8 +68,9 @@ universal process-ownership guarantee or cloud-model GPU measurement.
 
 The UI shows GPU per tool, per process and across recognized AI processes, with
 GPU sorting and visible unknown/partial labels. IPC failures clear displayed GPU
-percentages; unsupported platforms report unavailability. macOS per-process GPU
-and VRAM remain outside this implementation.
+percentages. The local preview adds dedicated memory counters on Windows
+and experimental Apple GPU queue timing and device-wide shared memory on
+supported Macs. See [process telemetry](LIVE_RESOURCES.md#process-telemetry).
 
 API references: [PDH language-neutral counters](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw),
 [wildcard arrays](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw),
@@ -89,7 +91,7 @@ readable and request manual rescanning to add the new parent metadata.
 
 - Extend detection to more catalogs, custom installations, plugins and isolated
   environments with visible evidence/coverage rather than a universal claim.
-- Extend GPU coverage to macOS and add app-network providers. Missing access
+- Validate Apple GPU and network readings on physical Macs. Missing access
   or unsupported counters must stay unknown, never zero. No driver, privileged
   packet tracing or permission expansion is enabled in this phase.
 - Add a tool-specific temporary/cache taxonomy and optional longitudinal usage

@@ -1,0 +1,15 @@
+export const duplicateCopy = {
+  title:"Repeated dependencies",
+  intro:"Compare installed packages across projects. Choose two or more folders containing package.json and node_modules.",
+  choose:"Add projects",
+  remove:"Remove",
+  run:"Compare packages",
+  wait:"Checking installed packages…",
+  more:"Show more packages",
+  summary:(p:number,n:number)=>p+" projects checked · "+n+" repeated package versions",
+  empty:"No matching package versions found in the checked folders.",
+  skipped:(n:number)=>n+" locations skipped or unavailable. Results may be incomplete.",
+  links:(n:number)=>n+" shared hard links counted once.",
+  note:"Logical size across projects, including scoped packages and pnpm stores. Nested dependencies and links are skipped. Matching versions may have different contents. These bytes are not a savings estimate.",
+  count:(n:number)=>n+" projects",
+} as const;

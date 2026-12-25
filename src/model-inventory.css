@@ -1,0 +1,15 @@
+.model-inventory { min-width:0; margin-block:16px; }
+.model-inventory[hidden], .model-inventory [hidden] { display:none; }
+.model-inventory .panel-heading, .model-controls { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.model-inventory h3 { margin:0 auto 0 0; }
+.model-inventory strong { font-variant-numeric:tabular-nums; }
+.model-controls { margin-block:12px; }
+.model-controls input { min-width:0; flex:1 1 220px; }
+.model-file { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:14px; padding:10px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.model-file summary { cursor:pointer; }
+.model-file small { display:block; margin-top:4px; }
+.model-file .reveal-actions { margin:0; }
+@media(max-width:900px) {
+  .model-file { grid-template-columns:minmax(0,1fr) auto; }
+  .model-file .reveal-actions { grid-column:1/-1; }
+}

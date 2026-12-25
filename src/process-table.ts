@@ -1,4 +1,5 @@
-import {gpuText,gpuUsagePercent} from "./workspace-model";
+import {formatMemory,gpuText,gpuUsagePercent} from "./workspace-model";
+import {macTelemetry,telemetryCopy as copy} from "./locales/en-telemetry";
 import {isHighUsage,memoryPercent,validPercent} from "./resource-history";
 import type {ProcessRow,ProcessSort} from "./workspace-model";
 import {memoryText,percentText} from "./resource-cards";
@@ -12,13 +13,33 @@ import "./process-table.css";
 
 export interface ProcessTableState {expanded:Set<string>;memberPages:Map<string,number>;page:number;filterKey?:string}
 interface Input {groups:AppGroup[];query:string;scope:import("./process-groups").ProcessScope;sort:ProcessSort;totalMemory:string;mode:MemoryMode;error:string}
-interface Cells {row:HTMLTableRowElement;cpu:HTMLTableCellElement;ram:HTMLTableCellElement;gpu:HTMLTableCellElement}
+interface Cells {row:HTMLTableRowElement;cpu:HTMLTableCellElement;ram:HTMLTableCellElement;gpu:HTMLTableCellElement;vram:HTMLTableCellElement;tcp:HTMLTableCellElement}
 interface Child extends Cells {name:HTMLElement}
 interface Group extends Cells {head:HTMLTableSectionElement;body:HTMLTableSectionElement;toggle:HTMLButtonElement;label:HTMLElement;count:HTMLTableCellElement;children:Map<number,Child>;footer:HTMLTableRowElement;previous:HTMLButtonElement;next:HTMLButtonElement;range:HTMLElement;value:AppGroup}
 const cell=()=>document.createElement("td");
 const button=(text:string)=>{const b=document.createElement("button");b.type="button";b.className="text-button";b.textContent=text;return b;};
 function values(row:HTMLTableRowElement):Cells {
-  const cpu=cell(),ram=cell(),gpu=cell();cpu.className="process-cpu";ram.className="process-memory";gpu.className="process-gpu";row.append(cpu,ram,gpu);return {row,cpu,ram,gpu};
+  const cpu=cell(),ram=cell(),gpu=cell(),vram=cell(),tcp=cell();
+  cpu.className="process-cpu";ram.className="process-memory";gpu.className="process-gpu";
+  row.append(cpu,ram,gpu);
+  if(!macTelemetry)row.append(vram);
+  row.append(tcp);
+  return {row,cpu,ram,gpu,vram,tcp};
+}
+function extras(cells:Cells,value:import("./workspace-model").ProcessExtras):void {
+  const {vramBytes,tcp}=value;
+  cells.vram.textContent=vramBytes==null?copy.unknown:(value.vramPartial?"≥ ":"")+formatMemory(vramBytes);
+  cells.vram.title=copy.vramHint;
+  cells.tcp.textContent=tcp?(value.tcpPartial?"≥ ":"")+copy.count(tcp.connections):copy.unknown;
+  cells.tcp.title=copy.tcpHint;
+  if(tcp&&tcp.connections>0){
+    const speed=document.createElement("small");
+    const rate=(n:number)=>formatMemory(String(Math.round(n)))+"/s";
+    speed.textContent=tcp.receivedPerSecond==null||tcp.sentPerSecond==null?copy.noRates:
+      "↓ "+rate(tcp.receivedPerSecond)+" ↑ "+rate(tcp.sentPerSecond);
+    speed.title=copy.coverage(tcp.measured,tcp.connections);
+    cells.tcp.append(speed);
+  }
 }
 // Move only nodes whose position changed; ordinary live samples update text.
 function reconcile(parent:HTMLElement,nodes:HTMLElement[]):void {
@@ -31,16 +52,18 @@ export function createProcessTable(state:ProcessTableState):{element:HTMLElement
   const root=document.createElement("div"),table=document.createElement("table");root.tabIndex=-1;table.className="process-table grouped-process-table";
   table.setAttribute("aria-label","Application groups and processes");
   const head=document.createElement("thead"),heading=document.createElement("tr");
-  for(const text of ["Application / process","Processes / PID","CPU","RAM","GPU"]){const th=document.createElement("th");th.scope="col";th.textContent=text;heading.append(th);}head.append(heading);table.append(head);
+  for(const text of ["Application / process","Processes / PID","CPU","RAM","GPU",...(macTelemetry?[]:[copy.vram]),copy.tcp]){const th=document.createElement("th");th.scope="col";th.textContent=text;heading.append(th);}head.append(heading);table.append(head);
   const empty=document.createElement("p");empty.className="hint";empty.textContent="No applications match your search.";
   const pager=document.createElement("div");pager.className="process-pager";
   const previous=button("Previous"),next=button("Next"),pageLabel=document.createElement("span");
   previous.setAttribute("aria-label","Previous application groups");next.setAttribute("aria-label","Next application groups");
-  pager.append(previous,pageLabel,next);root.append(table,empty,pager);
+  const scroll=document.createElement("div");scroll.className="process-scroll";scroll.append(table);
+  pager.append(previous,pageLabel,next);root.append(scroll,empty,pager);
   const groups=new Map<string,Group>();let latest:Input|undefined,filterKey=state.filterKey||"",sequence=0;
   previous.onclick=()=>{state.page--;paint();};next.onclick=()=>{state.page++;paint();};
-  function updateCells(cells:Cells,value:{cpuPercent:number|null;memoryBytes:string;gpu?:ProcessRow["gpu"]}):void {
+  function updateCells(cells:Cells,value:AppGroup|ProcessRow):void {
     const input=latest!;
+    extras(cells,input.error?{}:value);
     cells.cpu.textContent=input.error?"Unavailable":percentText(value.cpuPercent);
     cells.cpu.title=value.cpuPercent===null?"A complete CPU measurement is not available yet.":"Share of total device CPU capacity";
     cells.ram.textContent=input.error?"Unavailable":memoryText(value.memoryBytes,input.totalMemory,input.mode);
@@ -63,7 +86,7 @@ export function createProcessTable(state:ProcessTableState):{element:HTMLElement
     const logo=value.toolId?toolLogo(value.toolId,20):/chrome/i.test(value.name)?toolLogo("chrome",20):/docker/i.test(value.name)?toolLogo("docker",20):icon("computer");
     const label=document.createElement("span");label.className="process-group-name";toggle.append(arrow,logo,label);first.append(toggle);
     const count=cell();count.className="process-group-count";row.append(first,count);const cells=values(row);head.append(row);
-    const footer=document.createElement("tr"),controls=cell();controls.colSpan=5;const wrap=document.createElement("div");wrap.className="process-member-pager";
+    const footer=document.createElement("tr"),controls=cell();controls.colSpan=heading.cells.length;const wrap=document.createElement("div");wrap.className="process-member-pager";
     const previous=button("Previous processes"),next=button("Next processes"),range=document.createElement("span");wrap.append(previous,range,next);controls.append(wrap);footer.append(controls);
     const group={...cells,head,body,toggle,label,count,children:new Map<number,Child>(),footer,previous,next,range,value};
     toggle.onclick=()=>{if(state.expanded.has(value.id))state.expanded.delete(value.id);else state.expanded.add(value.id);paint();};

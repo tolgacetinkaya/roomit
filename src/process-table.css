@@ -1,3 +1,12 @@
+.process-scroll {overflow-x:auto;}
+.process-scroll .grouped-process-table {min-width:790px;}
+.process-scroll .grouped-process-table th:first-child {width:24%;}
+.process-scroll .grouped-process-table th:nth-child(2) {width:12%;}
+.process-scroll .grouped-process-table th:nth-child(3) {width:9%;}
+.process-scroll .grouped-process-table th:nth-child(4) {width:15%;}
+.process-scroll .grouped-process-table th:last-child {width:17%;}
+.process-scroll .grouped-process-table td {overflow-wrap:anywhere;}
+.process-scroll .grouped-process-table td:last-child small {display:block;font-size:10px;color:var(--muted);margin-top:3px;}
 .grouped-process-table .process-group-header td{background:var(--subtle);border-bottom-color:var(--line);padding-top:5px;padding-bottom:5px}
 .process-group-toggle{display:flex;align-items:center;gap:9px;width:100%;min-height:40px;border:0;background:transparent;color:var(--ink);padding:5px 2px;text-align:left;font:inherit;cursor:pointer}
 .process-group-toggle:hover{color:var(--ink);background:var(--selected-surface);border-radius:6px}
