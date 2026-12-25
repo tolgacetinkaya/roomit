@@ -213,9 +213,17 @@ mod tests {
         assert_eq!(call(BUDGETS,&store,root),Err(DISABLED));
     }
 
+    fn project_fixture() -> tempfile::TempDir {
+        // macOS puts temporary files under /private, which real project grants must reject.
+        #[cfg(target_os = "macos")]
+        return tempfile::tempdir_in(computer::user_home().unwrap()).unwrap();
+        #[cfg(not(target_os = "macos"))]
+        tempfile::tempdir().unwrap()
+    }
+
     #[test]
     fn opt_in_and_revoke_without_restart() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = project_fixture();
         let root = dir.path();
         let store = ExclusionStore::new(root.to_owned());
         for name in [MODELS, RESOURCES, UNUSED, BUDGETS] {
@@ -243,7 +251,7 @@ mod tests {
 
     #[test]
     fn missing_drive_allows_revocation_and_replacement_is_not_shared() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = project_fixture();
         let root = dunce::canonicalize(dir.path()).unwrap();
         let store = ExclusionStore::new(root.clone());
         let project = root.join("project");
