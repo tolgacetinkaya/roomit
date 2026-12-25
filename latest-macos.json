@@ -1,11 +1,11 @@
 {
-  "version": "0.5.0",
-  "notes": "Apple Silicon Mac test build. Install in Applications. Updates require confirmation. GPU measurement is unavailable on macOS. This test app is ad-hoc signed and not Apple notarized.",
-  "pub_date": "2026-12-17T00:13:10.933Z",
+  "version": "0.5.2",
+  "notes": "Apple Silicon Mac test build. Install in Applications. Updates require confirmation. Try per-tool soft budgets, observed TCP traffic and experimental Apple GPU readings in Live resources. This test app is ad-hoc signed and not Apple notarized.",
+  "pub_date": "2026-12-25T11:47:07.541Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2VoNys4V0gvdlZ0QzZPWXNqcEp6KzB6bmlPQlRNZ3hhd3BxVmF1bXBIdkVqbFo3bERkc3BUVExmYnEwTDg4Mkp0WDdMek5QbVdydHlZTWEvSUJMQnVBNDZxQlpxY3dvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDY2MzkwCWZpbGU6Um9vbWl0LTAuNS4wLW1hY29zLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjUuMApyalNUaHg4TjM2K1FiK1JjbkJMZWZFS2VRUHFDQVRVSW5pUW5lUnFvMTB4ZzdMQngwZHZjakRUcWRRZ0lMb0ZjWTlkSS93OG9DTVZvWkF0bDJJdG5DZz09Cg==",
-      "url": "https://github.com/tolgacetinkaya/roomit/releases/download/v0.5.0-macos-test.1/Roomit-0.5.0-macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2VoNys4V0gvdlkrQjZYZmZQU3lKTTZUcjRuQktpL2R3aHRPa2w5VUxzYVU4SEJib2tHSUJFWDV6L3dmVXZYYmRTMm5EQzdZZHFKQWRQL09JanVKc1RiLzRtMEdQU0EwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTk5MjI3CWZpbGU6Um9vbWl0LTAuNS4yLW1hY29zLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjUuMgo5VURHVWhrdmJLUGhrdE9xcDZmK0JkZUJtNFlGeW9qc0R3ZUdYR0s1KzFaS1JoMjdwZEFNaDdIK0dEbjR3aUhHRmdYMDI3cXc0bWlTeUJuangxRUpBZz09Cg==",
+      "url": "https://github.com/tolgacetinkaya/roomit/releases/download/v0.5.2-macos-test.1/Roomit-0.5.2-macos-arm64.app.tar.gz"
     }
   }
 }
