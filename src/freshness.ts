@@ -23,14 +23,16 @@ export function installFreshness() {
   const title = document.querySelector<HTMLElement>("#snapshot-watch-state")!;
   const copy = document.querySelector<HTMLElement>("#snapshot-freshness")!;
   let indexId: string | null = null, generation = 0;
+  let quiet=false;
   let current: WatchStatus | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   function render() {
     const notice = freshnessNotice(current);
-    title.hidden = !notice.title; title.textContent = notice.title; copy.textContent = notice.message;
-    banner.classList.toggle("snapshot-outdated", notice.warning);
+    title.hidden = quiet||!notice.title; title.textContent = quiet?"":notice.title; copy.textContent = notice.message;
+    banner.classList.toggle("snapshot-outdated", !quiet&&notice.warning);
   }
-  function set(id: string | null) {
+  function set(id: string | null, suppressWarning=false) {
+    quiet=suppressWarning;
     if (indexId === id) { render(); return; }
     indexId = id; const request = ++generation; clearTimeout(timer); current = null; render();
     if (!id || !isTauri()) return;

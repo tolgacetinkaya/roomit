@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {matchDevices,totalAllocated} from "../src/device-model.ts";
+import {matchDevices,totalAllocated,savedAvdLocations} from "../src/device-model.ts";
 
 const devices=[{id:"phone"},{id:"tablet",booted:true}];
 const processes=[
@@ -17,6 +17,16 @@ test("virtual devices count identified host processes once and keep GPU coverage
   assert.equal(readings.has("tablet"),false);
   const warm=matchDevices(devices,{processes:[processes[0],{...processes[1],cpuPercent:null}],deviceGroups});
   assert.equal(warm.readings.get("phone").cpu,null);
+  const partial=matchDevices(devices,{processes:[processes[0],{...processes[1],memoryBytes:null}],deviceGroups});
+  assert.equal(partial.readings.get("phone").memory,null);
+});
+
+test("custom AVD selections survive a reload without duplicate roots",()=>{
+  const paths=["G:\\project\\.local\\avd","/Users/demo/project"];
+  assert.deepEqual(savedAvdLocations(null),[]);
+  assert.deepEqual(savedAvdLocations(JSON.stringify([...paths,...paths])),paths);
+  assert.throws(()=>savedAvdLocations('["",null]'));
+  assert.throws(()=>savedAvdLocations("invalid"));
 });
 
 test("a missing device sample, an empty sample and ambiguous matches are distinct",()=>{

@@ -78,7 +78,7 @@ fn rows(rules: &Rules, sample: &Snapshot) -> Vec<Value> {
         for process in sample.processes.iter().filter(|p| p.tool_id.as_ref() == Some(&tool.id)) {
             count += 1;
             cpu = cpu.zip(process.cpu_percent).map(|(sum,v)| sum + f64::from(v));
-            ram = ram.and_then(|sum| sum.checked_add(process.memory_bytes.parse().ok()?));
+            ram = ram.and_then(|sum| sum.checked_add(process.memory_bytes.as_deref()?.parse().ok()?));
         }
         if count == 0 { cpu = None; ram = None; }
         let gpu = sample.gpu_tools.iter().find(|g| g.tool_id == tool.id).map(|g| &g.reading);
@@ -162,7 +162,7 @@ mod tests {
         process.name = "private-process".into();
         process.tool_id = Some("codex".into());
         process.cpu_percent = Some(12.);
-        process.memory_bytes = "536870912".into();
+        process.memory_bytes = Some("536870912".into());
         sample.processes = vec![process.clone(),process.clone()];
         process.tool_id = None;
         sample.processes.push(process);

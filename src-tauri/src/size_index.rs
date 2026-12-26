@@ -63,6 +63,7 @@ impl IndexWriter {
                 search_key TEXT NOT NULL, complete INTEGER NOT NULL, parent_key TEXT NOT NULL,
                 PRIMARY KEY(kind,sort_key,path)) WITHOUT ROWID;
             CREATE INDEX map_children ON entries(parent_key,sort_key,path);
+            CREATE TABLE folder_keys(key TEXT PRIMARY KEY, search_key TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE session_ids(path TEXT PRIMARY KEY, identity TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE model_files(bytes INTEGER NOT NULL, identity TEXT NOT NULL, modified TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(bytes,identity)) WITHOUT ROWID;
             BEGIN IMMEDIATE;").map_err(|e| e.to_string())?;
@@ -73,7 +74,7 @@ impl IndexWriter {
         // Close before allowing the temporary directory to be deleted on Windows.
         let Self { connection, directory, .. } = self;
         drop(connection);
-        Ok(IndexSnapshot { id, database: directory.path().join("results.sqlite"), directory: Some(directory), persistent_root: None, retired: AtomicBool::new(false) })
+        Ok(IndexSnapshot { id, slot:"folder", database: directory.path().join("results.sqlite"), directory: Some(directory), persistent_root: None, retired: AtomicBool::new(false) })
     }
 }
 impl SizeSink for IndexWriter {
@@ -93,6 +94,10 @@ impl SizeSink for IndexWriter {
             self.connection.prepare_cached(INSERT)?.execute(params![kind, size_key(entry.logical_bytes),
                 entry.path, search_key(&entry.path), entry.size_complete,
                 map_key(&std::path::Path::new(&entry.path).parent().unwrap_or(std::path::Path::new("")).to_string_lossy())])?;
+            if kind==1 {
+                self.connection.prepare_cached("INSERT OR REPLACE INTO folder_keys VALUES(?1,?2)")?
+                    .execute(params![map_key(&entry.path), search_key(&entry.path)])?;
+            }
             self.rows_in_batch += 1;
             if self.rows_in_batch >= 1000 {
                 self.connection.execute_batch("COMMIT; BEGIN IMMEDIATE;")?;
@@ -105,6 +110,7 @@ impl SizeSink for IndexWriter {
 }
 
 pub(crate) struct IndexSnapshot {
+    pub(super) slot: &'static str,
     pub id: String,
     pub(super) database: PathBuf,
     pub(super) directory: Option<TempDir>,
@@ -119,25 +125,25 @@ impl Drop for IndexSnapshot {
     }
 }
 #[derive(Clone, Default)]
-pub(crate) struct ResultIndexes(Arc<Mutex<Option<Arc<IndexSnapshot>>>>);
+pub(crate) struct ResultIndexes(Arc<Mutex<HashMap<&'static str,Arc<IndexSnapshot>>>>);
 impl ResultIndexes {
     #[cfg(test)]
     pub fn clear(&self) -> Result<(), String> {
-        let old = self.0.lock().map_err(|_| "Could not lock result directory.")?.take();
+        let old = self.0.lock().map_err(|_| "Could not lock result directory.")?.drain().collect::<Vec<_>>();
         drop(old); Ok(())
     }
     pub fn publish(&self, snapshot: IndexSnapshot) -> Result<(), String> {
         let database = snapshot.database.clone();
         let persistent = snapshot.persistent_root.is_some();
-        let old = self.0.lock().map_err(|_| "Could not lock result directory.")?.replace(Arc::new(snapshot));
+        let old = self.0.lock().map_err(|_| "Could not lock result directory.")?.insert(snapshot.slot,Arc::new(snapshot));
         if let Some(old) = &old {
             if persistent && old.database != database { old.retired.store(true, Ordering::Relaxed); }
         }
         drop(old); Ok(())
     }
     pub fn get(&self, id: &str) -> Result<Arc<IndexSnapshot>, String> {
-        self.0.lock().map_err(|_| "Could not lock result directory.")?.as_ref()
-            .filter(|snapshot| snapshot.id == id).cloned()
+        self.0.lock().map_err(|_| "Could not lock result directory.")?.values()
+            .find(|snapshot| snapshot.id == id).cloned()
             .ok_or_else(|| "These scan results are no longer open. Please rescan.".into())
     }
 }
@@ -152,6 +158,7 @@ pub(crate) struct PageRequest {
     pub request_id: String,
     pub kind: String,
     pub minimum_bytes: String,
+    pub parent: Option<String>,
     pub query: String,
     pub cursor: Option<Cursor>,
     pub direction: String,
@@ -161,11 +168,27 @@ pub(crate) struct PageRequest {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SizePage {
     pub entries: Vec<SizedEntry>,
+    pub folder_bytes: Option<String>,
+    pub folder_complete: bool,
     pub total: Option<String>,
     pub first: Option<Cursor>,
     pub last: Option<Cursor>,
     pub has_previous: bool,
     pub has_next: bool,
+}
+
+// Saved scans from before hierarchical browsing lack the lookup table.
+// Build it only in SQLite temporary storage, leaving the saved scan untouched.
+fn ensure_folder_keys(db:&Connection) -> rusqlite::Result<()> {
+    if db.table_exists(Some("main"),"folder_keys")? { return Ok(()); }
+    db.execute_batch("CREATE TEMP TABLE folder_keys(key TEXT PRIMARY KEY, search_key TEXT NOT NULL) WITHOUT ROWID")?;
+    let mut all=db.prepare("SELECT path,search_key FROM entries WHERE kind=1")?;
+    let mut rows=all.query([])?;
+    let mut insert=db.prepare("INSERT OR IGNORE INTO folder_keys VALUES(?1,?2)")?;
+    while let Some(row)=rows.next()? {
+        insert.execute(params![map_key(&row.get::<_,String>(0)?),row.get::<_,String>(1)?])?;
+    }
+    Ok(())
 }
 
 impl IndexSnapshot {
@@ -225,26 +248,52 @@ impl IndexSnapshot {
         let result = (|| -> rusqlite::Result<SizePage> {
             let threshold = size_key(minimum);
             let needle = search_key(request.query.trim());
-            let total = if request.include_total {
-                Some(connection.query_row(&format!("SELECT count(*) FROM entries WHERE {FILTER}"),
-                    params![kind, threshold, needle], |row| row.get::<_, i64>(0))?.to_string())
-            } else { None };
-            let boundary = if request.cursor.is_some() { if previous { " AND (sort_key,path)<(?4,?5)" } else { " AND (sort_key,path)>(?4,?5)" } } else { "" };
+            let parent = request.parent.as_deref().map(map_key);
+            // A folder contains its descendants' sizes and their paths include its
+            // entire path. Only return the outermost match before paginating.
+            let scope = match (kind,parent.is_some()) {
+                (_,true) => "parent_key=?4",
+                (1,false) => {
+                    ensure_folder_keys(&connection)?;
+                    "?4 IS NULL AND NOT EXISTS(SELECT 1 FROM folder_keys f WHERE f.key=entries.parent_key AND instr(f.search_key,?3)>0)"
+                }
+                _ => "?4 IS NULL",
+            };
+            let filter=format!("{FILTER} AND {scope}");
+            let mut folder_bytes=None;
+            let mut folder_complete=true;
+            let total = if !request.include_total { None } else if kind==1 {
+                let mut stmt=connection.prepare(&format!("SELECT sort_key,complete FROM entries WHERE {filter}"))?;
+                let mut rows=stmt.query(params![kind,threshold,needle,parent])?;
+                let (mut count,mut bytes)=(0u64,0u128);
+                while let Some(row)=rows.next()? {
+                    let key=row.get::<_,String>(0)?.parse::<u64>().map_err(|_|rusqlite::Error::InvalidQuery)?;
+                    count+=1;
+                    bytes+=u128::from(u64::MAX-key);
+                    folder_complete &= row.get::<_,bool>(1)?;
+                }
+                folder_bytes=Some(bytes.to_string());
+                Some(count.to_string())
+            } else {
+                Some(connection.query_row(&format!("SELECT count(*) FROM entries WHERE {filter}"),
+                    params![kind,threshold,needle,parent], |row| row.get::<_, i64>(0))?.to_string())
+            };
+            let boundary = if request.cursor.is_some() { if previous { " AND (sort_key,path)<(?5,?6)" } else { " AND (sort_key,path)>(?5,?6)" } } else { "" };
             let order = if previous { "sort_key DESC,path DESC" } else { "sort_key,path" };
-            let sql = format!("SELECT sort_key,path,complete FROM entries WHERE {FILTER}{boundary} ORDER BY {order} LIMIT {PAGE_SIZE}");
+            let sql = format!("SELECT sort_key,path,complete FROM entries WHERE {filter}{boundary} ORDER BY {order} LIMIT {PAGE_SIZE}");
             let mut statement = connection.prepare(&sql)?;
             let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(Cursor, bool)> {
                 Ok((Cursor { sort_key: row.get(0)?, path: row.get(1)? }, row.get(2)?))
             };
             let mut values: Vec<(Cursor, bool)> = if let Some(cursor) = &request.cursor {
-                statement.query_map(params![kind, threshold, needle, cursor.sort_key, cursor.path], map_row)?.collect::<rusqlite::Result<_>>()?
-            } else { statement.query_map(params![kind, threshold, needle], map_row)?.collect::<rusqlite::Result<_>>()? };
+                statement.query_map(params![kind, threshold, needle, parent, cursor.sort_key, cursor.path], map_row)?.collect::<rusqlite::Result<_>>()?
+            } else { statement.query_map(params![kind, threshold, needle, parent], map_row)?.collect::<rusqlite::Result<_>>()? };
             if previous { values.reverse(); }
             let first = values.first().map(|(cursor, _)| cursor.clone());
             let last = values.last().map(|(cursor, _)| cursor.clone());
             let exists = |cursor: &Cursor, operator: &str| -> rusqlite::Result<bool> {
-                connection.query_row(&format!("SELECT EXISTS(SELECT 1 FROM entries WHERE {FILTER} AND (sort_key,path){operator}(?4,?5) LIMIT 1)"),
-                    params![kind, threshold, needle, cursor.sort_key, cursor.path], |row| row.get(0))
+                connection.query_row(&format!("SELECT EXISTS(SELECT 1 FROM entries WHERE {filter} AND (sort_key,path){operator}(?5,?6) LIMIT 1)"),
+                    params![kind, threshold, needle, parent, cursor.sort_key, cursor.path], |row| row.get(0))
             };
             let has_previous = first.as_ref().map(|cursor| exists(cursor, "<")).transpose()?.unwrap_or(false);
             let has_next = last.as_ref().map(|cursor| exists(cursor, ">")).transpose()?.unwrap_or(false);
@@ -253,7 +302,7 @@ impl IndexSnapshot {
                 Ok(SizedEntry { logical_bytes: u64::MAX - key,
                     path: cursor.path, kind: if kind == 0 { EntryKind::File } else { EntryKind::Directory }, size_complete: complete })
             }).collect::<rusqlite::Result<_>>()?;
-            Ok(SizePage { entries, total, first, last, has_previous, has_next })
+            Ok(SizePage { entries, folder_bytes, folder_complete, total, first, last, has_previous, has_next })
         })();
         result.map_err(|error| if cancel.load(Ordering::Relaxed) { "Result loading cancelled.".into() } else { format!("Could not read results: {error}") })
     }
@@ -297,7 +346,7 @@ mod tests {
     use std::{collections::HashSet, time::Instant};
     fn request(kind: &str, minimum: u64) -> PageRequest {
         PageRequest { index_id: "test".into(), request_id: "query".into(), kind: kind.into(),
-            minimum_bytes: minimum.to_string(), query: String::new(), cursor: None,
+            minimum_bytes: minimum.to_string(), parent: None, query: String::new(), cursor: None,
             direction: "next".into(), include_total: true }
     }
     fn entry(path: String, bytes: u64, kind: EntryKind) -> SizedEntry {
@@ -330,6 +379,38 @@ mod tests {
         assert!(index.map_children("/models").unwrap_err().contains("Rescan"));
         assert_eq!(std::fs::read(&index.database).unwrap(),before);
     }
+    #[test]
+    fn nested_folders_have_one_total_and_independent_child_pages() {
+        let mut writer=IndexWriter::new().unwrap();
+        let root=std::path::PathBuf::from("/projects").join("outfit-simulator");
+        let child=root.join("Veyra");
+        for p in [&root,&child] {
+            writer.record(&entry(p.to_string_lossy().into_owned(),22_317_668_434,EntryKind::Directory)).unwrap();
+        }
+        for n in 0..53 {
+            writer.record(&entry(child.join(format!("sub-{n}")).to_string_lossy().into_owned(),1,EntryKind::Directory)).unwrap();
+        }
+        let index=writer.finish("test".into()).unwrap();
+        for legacy in [false,true] {
+            if legacy {Connection::open(&index.database).unwrap().execute_batch("DROP TABLE folder_keys").unwrap();}
+            let mut req=request("directory",0);
+            let top=page(&index,&req);
+            assert_eq!(top.total.as_deref(),Some("1"));
+            assert_eq!(top.folder_bytes.as_deref(),Some("22317668434"));
+            assert_eq!(top.entries[0].path,root.to_string_lossy());
+            req.query="Veyra".into();
+            assert_eq!(page(&index,&req).entries[0].path,child.to_string_lossy());
+            req.query.clear();
+            req.parent=Some(root.to_string_lossy().into_owned());
+            assert_eq!(page(&index,&req).total.as_deref(),Some("1"));
+            req.parent=Some(child.to_string_lossy().into_owned());
+            let first=page(&index,&req);
+            assert_eq!(first.total.as_deref(),Some("53"));
+            req.cursor=first.last;
+            assert_eq!(page(&index,&req).entries.len(),3);
+        }
+    }
+
     #[test]
     fn every_match_beyond_ten_thousand_is_reachable_for_both_kinds_with_stable_ties() {
         let mut writer = IndexWriter::new().unwrap();

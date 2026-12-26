@@ -43,7 +43,7 @@ export function observeToolMemory(
     const previous = observations.get(id);
     const usage = toolUsage(group, id);
     if (usage.cpu === null || !Number.isFinite(usage.cpu) || usage.cpu > CPU_CEILING ||
-        BigInt(usage.memory) < RAM_FLOOR) {
+        usage.memory===null || BigInt(usage.memory) < RAM_FLOOR) {
       observations.delete(id);
       continue;
     }

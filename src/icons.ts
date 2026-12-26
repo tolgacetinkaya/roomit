@@ -15,8 +15,14 @@ import restore from "@phosphor-icons/core/assets/regular/copy-simple.svg";
 import close from "@phosphor-icons/core/assets/regular/x.svg";
 import plus from "@phosphor-icons/core/assets/regular/plus.svg";
 import history from "@phosphor-icons/core/assets/regular/chart-bar.svg";
+import usage from "@phosphor-icons/core/assets/regular/chart-line-up.svg";
+import limits from "@phosphor-icons/core/assets/regular/circles-three.svg";
+import clock from "@phosphor-icons/core/assets/regular/clock.svg";
+import link from "@phosphor-icons/core/assets/regular/link.svg";
+import warning from "@phosphor-icons/core/assets/regular/warning.svg";
+import check from "@phosphor-icons/core/assets/regular/check-circle.svg";
 
-const icons = { overview, project, ai, folder, disk, computer, details, shield, arrow, file, sidebar, minimize, maximize, restore, close, plus, history };
+const icons = { clock, link, warning, check, overview, project, ai, folder, disk, computer, details, shield, arrow, file, sidebar, minimize, maximize, restore, close, plus, history, usage, limits };
 export type IconName = keyof typeof icons;
 export function icon(name: IconName, className = "ui-icon"): HTMLImageElement {
   const image = document.createElement("img"); image.src = icons[name]; image.alt = "";

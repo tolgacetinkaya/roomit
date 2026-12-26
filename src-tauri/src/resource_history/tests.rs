@@ -13,7 +13,7 @@ fn gpu(status: gpu::Status, percent: Option<f64>) -> gpu::Reading {
 fn process(id: Option<&str>, cpu: Option<f32>) -> ProcessRow {
     ProcessRow {
         pid: 30313, name:"private-process".into(), tool_id:id.map(String::from),
-        cpu_percent:cpu, memory_bytes:"100".into(),
+        cpu_percent:cpu, memory_bytes:Some("100".into()),
         app_id:"private-app".into(), app_name:"private-name".into(), app_category:"ai",
         gpu: gpu(gpu::Status::Measured, Some(70.)), vram_bytes:None, tcp:None,
     }
@@ -161,4 +161,68 @@ fn storage_failure_does_not_abort_live_sampling_or_return_a_fake_history() {
     std::fs::write(&store.path,"invalid db").unwrap();
     store.record(&sample(START,vec![process(Some("codex"),Some(1.))]));
     assert!(store.read(None,&[START,START+MINUTE],START).is_err());
+}
+
+fn usage_report(store: &Store, days: &[u64], now: u64) -> serde_json::Value {
+    let reader = store.reader(now).unwrap();
+    serde_json::to_value(usage::query(&reader, days, now).unwrap()).unwrap()
+}
+
+#[test]
+fn usage_counts_concurrent_processes_once_and_never_bridges_monitoring_gaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().into());
+    for (ms, previous) in [(0,None),(2_000,Some(0)),(2_000,Some(0)),(4_000,None),
+                           (14_000,Some(4_000)),(16_000,Some(14_000))] {
+        let mut other = process(Some("codex"),Some(7.));
+        other.pid += 1;
+        let frame = sample(START+ms,vec![process(Some("codex"),Some(5.)),other]);
+        store.record_usage(&frame, &[], previous.map(|p| START+p));
+    }
+    drop(store);
+    let store = Store::new(dir.path().into());
+    let result = usage_report(&store, &[START], START+17_000);
+    assert_eq!(result["samples"],5);
+    assert_eq!(result["monitoredMs"],4_000);
+    assert_eq!(result["total"]["runningMs"],4_000);
+    assert_eq!(result["total"]["metrics"]["cpu"]["average"],12.);
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(),3);
+    assert!(rows.iter().all(|r|r["runningMs"]==4_000));
+    assert!(rows.iter().any(|r|r["projectId"]=="?" && r["toolId"]=="codex"));
+    assert!(!result.to_string().contains("private"));
+}
+
+#[test]
+fn project_usage_splits_midnight_and_preserves_distinct_tool_and_project_totals() {
+    use crate::monitor::attribution::{Group, Project};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().into());
+    let project = Project { id:"a".into(),name:"demo".into() };
+    let group = |tool:Option<&str>,pids:Vec<u32>| Group {
+        project:Some(project.clone()), tool:tool.map(String::from), pids,
+        gpu:gpu(gpu::Status::Partial,Some(14.))
+    };
+    let groups = [group(None,vec![1,2]),group(Some("codex"),vec![1]),group(Some("gemini"),vec![2])];
+    for at in [START-1000, START+2000] {
+        let mut frame=sample(at,vec![process(Some("codex"),Some(3.)),process(Some("gemini"),Some(11.))]);
+        frame.processes[0].pid=1;
+        frame.processes[1].pid=2;
+        store.record_usage(&frame,&groups,(at>START).then_some(START-1000));
+    }
+    let days:Vec<_>=(0..7).rev().map(|day| START-day*1440*MINUTE).collect();
+    let result=usage_report(&store,&days,START+2000);
+    let rows=result["rows"].as_array().unwrap();
+    let project=rows.iter().find(|r| r["projectId"]=="a" && r["toolId"].is_null()).unwrap();
+    assert_eq!(project["projectName"],"demo");
+    assert_eq!(project["metrics"]["ram"]["peak"],200.);
+    assert_eq!(project["metrics"]["gpu"]["peak"],14.);
+    assert_eq!(project["dailyMs"],serde_json::json!([null,null,null,null,null,1000,2000]));
+    assert_eq!(result["total"]["runningMs"],3000);
+    assert_eq!(usage_report(&store,&[START],START+2000)["total"]["runningMs"],2000);
+    let later=START+32*1440*MINUTE;
+    assert_eq!(usage_report(&store,&[later],later)["samples"],0);
+    let reader=store.reader(later).unwrap();
+    assert!(usage::query(&reader,&[],later).is_err());
+    assert_eq!(reader.query_row("SELECT COUNT(*) FROM usage_slots",[],|r| r.get::<_,u64>(0)).unwrap(),0);
 }

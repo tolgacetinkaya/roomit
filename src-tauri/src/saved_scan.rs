@@ -5,7 +5,21 @@ use crate::{DesktopReport, size_index::IndexSnapshot};
 
 const FORMAT: u32 = 1;
 #[derive(Deserialize, Serialize)]
-struct Pointer { format: u32, directory: String }
+struct Pointer {
+    format: u32,
+    directory: String,
+    #[serde(default)]
+    slots: std::collections::BTreeMap<String,String>,
+}
+
+pub(crate) fn slot(report: &DesktopReport) -> &'static str {
+    match report.report.scope.as_str() {
+        "ai" if report.ai_tool_id.is_some() => "tool",
+        "ai" => "ai",
+        "recursive" => "folder",
+        _ => "device",
+    }
+}
 #[derive(Clone)]
 pub(crate) struct SavedScanStore { pub directory: PathBuf, lock: Arc<Mutex<()>> }
 impl SavedScanStore {
@@ -27,24 +41,61 @@ impl SavedScanStore {
         connection.execute_batch("COMMIT;").map_err(|e| e.to_string())?;
         drop(connection);
         fs::OpenOptions::new().read(true).write(true).open(&snapshot.database).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+        // A single atomic manifest publishes both the latest result and the
+        // independently retained scopes. Older installations only had directory.
+        let mut slots = self.pointer()?.map(|p|p.slots).unwrap_or_default();
+        let key=slot(report);
+        slots.insert(key.into(),name.into());
         let mut temporary = tempfile::NamedTempFile::new_in(&self.directory).map_err(|e| e.to_string())?;
-        serde_json::to_writer(temporary.as_file_mut(), &Pointer { format: FORMAT, directory: name.into() }).map_err(|e| e.to_string())?;
+        serde_json::to_writer(temporary.as_file_mut(), &Pointer { format: FORMAT, directory: name.into(), slots }).map_err(|e| e.to_string())?;
         temporary.flush().map_err(|e| e.to_string())?;
         temporary.as_file().sync_all().map_err(|e| e.to_string())?;
         temporary.persist(self.directory.join("current.json")).map_err(|e| e.to_string())?;
         if let Some(directory) = snapshot.directory.take() { let _ = directory.keep(); }
+        snapshot.slot = key;
         snapshot.persistent_root = Some(self.directory.clone());
         Ok(())
     }
-    pub fn load(&self) -> Result<Option<(DesktopReport, IndexSnapshot)>, String> {
-        let _guard = self.lock.lock().map_err(|_| "Could not lock saved results.")?;
-        let pointer = match fs::read(self.directory.join("current.json")) {
+    fn pointer(&self) -> Result<Option<Pointer>,String> {
+        let mut pointer = match fs::read(self.directory.join("current.json")) {
             Ok(bytes) => serde_json::from_slice::<Pointer>(&bytes).map_err(|e| e.to_string())?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
         };
-        if pointer.format != FORMAT || !valid_generation(&pointer.directory) { return Err("Unsupported saved format or invalid result path.".into()); }
-        let generation = self.directory.join(&pointer.directory);
+        if pointer.format != FORMAT || !valid_generation(&pointer.directory) ||
+            pointer.slots.values().any(|name|!valid_generation(name)) {
+            return Err("Unsupported saved format or invalid result path.".into());
+        }
+        if pointer.slots.is_empty() {
+            let (legacy,_) = self.generation(&pointer.directory)?;
+            pointer.slots.insert(slot(&legacy).into(),pointer.directory.clone());
+        }
+        Ok(Some(pointer))
+    }
+
+    pub fn load(&self) -> Result<Option<(DesktopReport, IndexSnapshot)>, String> {
+        self.load_slot(None)
+    }
+
+    pub fn load_slot(&self, requested: Option<&str>) -> Result<Option<(DesktopReport, IndexSnapshot)>,String> {
+        let _guard = self.lock.lock().map_err(|_| "Could not lock saved results.")?;
+        let Some(pointer) = self.pointer()? else { return Ok(None); };
+        let name = match requested {
+            None => &pointer.directory,
+            Some(key) => match pointer.slots.get(key) {
+                Some(name) => name,
+                None => return Ok(None),
+            }
+        };
+        let (report, snapshot) = self.generation(name)?;
+        if pointer.slots.get(slot(&report)) != Some(name) || requested.is_some_and(|s|s!=slot(&report)) {
+            return Err("Saved scan scope did not match its index.".into());
+        }
+        Ok(Some((report,snapshot)))
+    }
+
+    fn generation(&self, name: &str) -> Result<(DesktopReport,IndexSnapshot),String> {
+        let generation = self.directory.join(name);
         for path in [&generation, &generation.join("results.sqlite")] {
             let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
             if is_link(&metadata) { return Err("The saved result location cannot be a link.".into()); }
@@ -61,8 +112,9 @@ impl SavedScanStore {
         }
         connection.prepare("SELECT kind,sort_key,path,search_key,complete FROM entries LIMIT 0").map_err(|e| e.to_string())?;
         let id = report.size_index_id.clone();
-        Ok(Some((report, IndexSnapshot { id,
-            database, directory: None, persistent_root: Some(self.directory.clone()), retired: Default::default() })))
+        let slot=slot(&report);
+        Ok((report, IndexSnapshot { id, slot,
+            database, directory: None, persistent_root: Some(self.directory.clone()), retired: Default::default() }))
     }
 }
 fn valid_generation(name: &str) -> bool {
@@ -94,8 +146,110 @@ mod tests {
         DesktopReport { ai_root_owners:Default::default(), model_groups:None, skipped_models:0, growth: None, breakdown: Default::default(), report: roomit_core::inspect_workspace(root).unwrap(), size_index_id: id.into(), scanned_at_ms: 1_794_000_000_000, scan_duration_ms: Some(94_150), persistence_error: None, watch_policy: None, ai_tool_id: None, project_git: Default::default() }
     }
     fn request(id: &str, query: &str) -> PageRequest {
-        PageRequest { index_id: id.into(), request_id: "test-query".into(), kind: "file".into(), minimum_bytes: "5000000000".into(), query: query.into(), cursor: None, direction: "next".into(), include_total: true }
+        PageRequest { index_id: id.into(), request_id: "test-query".into(), kind: "file".into(), minimum_bytes: "5000000000".into(), parent: None, query: query.into(), cursor: None, direction: "next".into(), include_total: true }
     }
+    #[test]
+    fn real_scans_keep_skipped_links_and_the_direct_target_separate() {
+        use crate::locations::{AiSink,Plan};
+        use roomit_core::{ScanOptions,scan_locations_with_sink,scan_workspace_with_sink};
+        let fixture=tempfile::tempdir().unwrap();
+        let root=dunce::canonicalize(fixture.path()).unwrap();
+        let home=root.join("home");
+        let codex=home.join(".codex");
+        let demo=root.join("Demo");
+        let target=demo.join(".codex");
+        fs::create_dir_all(&codex).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(codex.join("history.jsonl"),b"test").unwrap();
+        fs::write(target.join("example"),b"demo payload").unwrap();
+        fs::hard_link(target.join("example"),target.join("same-file")).unwrap();
+        for (name,path) in [("alias",&demo),("loop",&codex)] {
+            #[cfg(windows)]
+            assert!(std::process::Command::new("cmd").args(["/c","mklink","/J"])
+                .arg(codex.join(name)).arg(path).output().unwrap().status.success());
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(path,codex.join(name)).unwrap();
+        }
+        let store=SavedScanStore::new(root.join("results"));
+        let cancel=AtomicBool::new(false);
+        let mut plan=Plan::default();
+        let canonical=dunce::canonicalize(&codex).unwrap();
+        assert!(crate::ai::primary_owners(&home,None).contains_key(&canonical));
+        plan.owners.insert(canonical.clone(),"Codex".into());
+        for (id,all) in [("primary",true),("folder",false)] {
+            let mut writer=IndexWriter::new_in(&store.directory).unwrap();
+            let mut r=report(id,&target);
+            r.report=if all {
+                let mut raw=scan_locations_with_sink(std::slice::from_ref(&canonical),ScanOptions::computer(None),
+                    &cancel, |_|{},&mut AiSink::new(&plan,&mut writer)).unwrap();
+                raw.scope="ai".into();
+                raw
+            } else {
+                scan_workspace_with_sink(&demo,ScanOptions::default(),&cancel,|_|{},
+                    &mut AiSink::new(&Plan::default(),&mut writer)).unwrap()
+            };
+            let mut index=writer.finish(id.into()).unwrap();
+            store.save(&mut index,&r).unwrap();
+        }
+        fs::write(codex.join("history.jsonl"),b"changed after snapshot").unwrap();
+        let ai=store.load_slot(Some("ai")).unwrap().unwrap().0.report;
+        assert_eq!(ai.stats.total_logical_bytes,4);
+        assert_eq!(ai.stats.skipped_links,2);
+        assert_eq!(ai.stats.errors,0);
+        assert!(!ai.total_size_complete);
+        let folder=store.load_slot(Some("folder")).unwrap().unwrap().0.report;
+        assert_eq!(folder.stats.total_logical_bytes,12);
+        assert_eq!(folder.stats.files_scanned,1);
+        assert_eq!(folder.stats.skipped_links,0);
+        assert!(folder.total_size_complete);
+        #[cfg(windows)]
+        for link in ["alias","loop"] {fs::remove_dir(codex.join(link)).unwrap();}
+    }
+
+    #[test]
+    fn full_ai_and_folder_indexes_survive_alternating_scans_and_restart() {
+        let tmp=tempfile::tempdir().unwrap();
+        let store=SavedScanStore::new(tmp.path().join("results"));
+        let source=tmp.path().join("Demo");
+        fs::create_dir(&source).unwrap();
+        let indexes=ResultIndexes::default();
+        for (i,(id,kind)) in [("home","ai"),("demo","recursive"),("app","ai"),("new","ai")].iter().enumerate(){
+            let mut writer=IndexWriter::new_in(&store.directory).unwrap();
+            writer.record(&SizedEntry{kind:EntryKind::File,path:format!("{id}.bin"),logical_bytes:6_000_000_000,size_complete:true}).unwrap();
+            let mut index=writer.finish(id.to_string()).unwrap();
+            let mut r=report(id,&source);
+            r.report.scope=kind.to_string();
+            r.scanned_at_ms+=i as u64;
+            r.scan_duration_ms=Some(i as u64+1);
+            if *id=="app" {r.ai_tool_id=Some("codex".into());}
+            store.save(&mut index,&r).unwrap();
+            if i==0 {
+                // Emulate an existing single-result installation.
+                let path=store.directory.join("current.json");
+                let mut pointer:serde_json::Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                pointer.as_object_mut().unwrap().remove("slots");
+                fs::write(&path,serde_json::to_vec(&pointer).unwrap()).unwrap();
+            }
+            indexes.publish(index).unwrap();
+            if i==1 {assert!(indexes.get("home").is_ok(),"folder replaced the global AI index");}
+        }
+        assert!(indexes.get("home").is_err());
+        assert!(indexes.get("demo").is_ok());
+        assert!(indexes.get("app").is_ok());
+        drop(indexes);
+        let reopened=SavedScanStore::new(store.directory.clone());
+        assert_eq!(reopened.load().unwrap().unwrap().0.size_index_id,"new");
+        for (slot,id,ms) in [("ai","new",4),("folder","demo",2),("tool","app",3)] {
+            let (report,index)=reopened.load_slot(Some(slot)).unwrap().unwrap();
+            assert_eq!(report.size_index_id,id);
+            assert_eq!(report.scan_duration_ms,Some(ms));
+            assert_eq!(report.scanned_at_ms,1_794_000_000_000+ms-1);
+            let page=index.query(&request(id,""),Arc::new(AtomicBool::new(false))).unwrap();
+            assert_eq!(page.entries[0].path,format!("{id}.bin"));
+        }
+        assert!(reopened.load_slot(Some("device")).unwrap().is_none());
+    }
+
     #[test]
     fn saved_reports_from_before_monitoring_load_without_a_watch_policy() {
         let fixture = tempfile::tempdir().unwrap();
@@ -267,6 +421,10 @@ mod tests {
         fs::write(&pointer, br#"{"format":1,"directory":"scan-abcdef"}"#).unwrap();
         assert!(store.load().is_err()); assert!(!store.directory.join("scan-abcdef/results.sqlite").exists());
         let source = fixture.path().join("source"); fs::create_dir(&source).unwrap();
+        let mut rejected=IndexWriter::new_in(&store.directory).unwrap().finish("valid".into()).unwrap();
+        assert!(store.save(&mut rejected,&report("valid",&source)).is_err());
+        assert!(fs::read_to_string(&pointer).unwrap().contains("scan-abcdef"));
+        let store=SavedScanStore::new(fixture.path().join("healthy"));
         let mut snapshot = IndexWriter::new_in(&store.directory).unwrap().finish("valid".into()).unwrap();
         store.save(&mut snapshot, &report("valid", &source)).unwrap(); let database = snapshot.database.clone(); drop(snapshot);
         let connection = Connection::open(&database).unwrap(); connection.execute("UPDATE saved_report SET json='broken'", []).unwrap(); drop(connection);

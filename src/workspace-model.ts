@@ -2,7 +2,7 @@ export type GpuStatus="measured"|"partial"|"warmingUp"|"noCounter"|"unavailable"
 export interface GpuReading {percent:number|null;status:GpuStatus;reason:string;measuredProcesses:number;totalProcesses:number}
 export interface TcpUsage {connections:number;measured:number;receivedPerSecond:number|null;sentPerSecond:number|null}
 export interface ProcessExtras {vramBytes?:string|null;vramPartial?:boolean;tcp?:TcpUsage|null;tcpPartial?:boolean}
-export interface ProcessRow extends ProcessExtras { pid:number; name:string; toolId:string|null; cpuPercent:number|null; memoryBytes:string;gpu?:GpuReading;appId?:string;appName?:string;appCategory?:"ai"|"development"|"other" }
+export interface ProcessRow extends ProcessExtras { pid:number; name:string; toolId:string|null; cpuPercent:number|null; memoryBytes:string|null;gpu?:GpuReading;appId?:string;appName?:string;appCategory?:"ai"|"development"|"other" }
 export type ProcessSort="memory"|"cpu"|"gpu"|"vram"|"tcp";
 export interface NetworkRow {name:string;receivedPerSecond:number|null;sentPerSecond:number|null}
 export function selectNetworkName(adapters: readonly NetworkRow[], selected: string): string {
@@ -51,14 +51,18 @@ export function gpuText(reading?:GpuReading):string {
 export function gpuUsagePercent(reading?:GpuReading):number|null {
   return reading&&(reading.status==="measured"||reading.status==="partial")&&reading.percent!==null&&Number.isFinite(reading.percent)&&reading.percent>=0&&reading.percent<=100?reading.percent:null;
 }
-export interface ToolUsage { processes:number; cpu:number|null; memory:string }
+export interface ToolUsage { processes:number; cpu:number|null; memory:string|null }
 export function toolUsage(rows:ProcessRow[],id:string):ToolUsage {
-  const selected=rows.filter(p=>p.toolId===id);
-  return {processes:selected.length,cpu:selected.length&&selected.every(p=>p.cpuPercent!==null)?Math.min(100,selected.reduce((s,p)=>s+p.cpuPercent!,0)):null,memory:selected.reduce((s,p)=>s+BigInt(p.memoryBytes),0n).toString()};
+  const selected=[...new Map(rows.filter(p=>p.toolId===id).map(p=>[p.pid,p])).values()];
+  const cpu=selected.length&&selected.every(p=>p.cpuPercent!==null&&Number.isFinite(p.cpuPercent))
+    ?Math.min(100,selected.reduce((s,p)=>s+p.cpuPercent!,0)):null;
+  const memory=selected.every(p=>p.memoryBytes!=null)
+    ?selected.reduce((s,p)=>s+BigInt(p.memoryBytes!),0n).toString():null;
+  return {processes:selected.length,cpu,memory};
 }
 export function processPage(rows:ProcessRow[],query:string,aiOnly:boolean,sort:ProcessSort,page:number):ProcessRow[]{
   const key=query.trim().toLocaleLowerCase("en");
   const matched=rows.filter(p=>(!aiOnly||p.toolId)&&(!key||`${p.name} ${p.pid} ${p.toolId||""}`.toLocaleLowerCase("en").includes(key)));
-  matched.sort((a,b)=>sort==="gpu"?(gpuUsagePercent(b.gpu)??-1)-(gpuUsagePercent(a.gpu)??-1)||a.pid-b.pid:sort==="cpu"?(b.cpuPercent??-1)-(a.cpuPercent??-1)||a.pid-b.pid:BigInt(a.memoryBytes)>BigInt(b.memoryBytes)?-1:BigInt(a.memoryBytes)<BigInt(b.memoryBytes)?1:a.pid-b.pid);
+  matched.sort((a,b)=>sort==="gpu"?(gpuUsagePercent(b.gpu)??-1)-(gpuUsagePercent(a.gpu)??-1)||a.pid-b.pid:sort==="cpu"?(b.cpuPercent??-1)-(a.cpuPercent??-1)||a.pid-b.pid:BigInt(a.memoryBytes??-1)>BigInt(b.memoryBytes??-1)?-1:BigInt(a.memoryBytes??-1)<BigInt(b.memoryBytes??-1)?1:a.pid-b.pid);
   return matched.slice(page*50,(page+1)*50);
 }

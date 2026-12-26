@@ -10,7 +10,9 @@ import {storageCopy} from "./locales/en-storage";
 import {sessionPanel} from "./session-panel";
 import {spikePanel} from "./spike-panel";
 import {coverageCopy} from "./locales/en-coverage";
-import {scanNotes} from "./scan-notes";
+import {scanState} from "./scan-notes";
+import {scanReadout} from "./scan-readout";
+import {scanSnapshot} from "./scan-snapshot";
 import { renderStorageMap, storageSummary } from "./storage-map";
 import {locationLookup} from "./project-context";
 import type {Workspace} from "./project-context";
@@ -200,61 +202,26 @@ function projectResults(report: InspectionReport, groups: ResultGroup[], workspa
   return panel;
 }
 
-function scanCoverage(report: InspectionReport, query:string): HTMLElement {
-  const {stats,roots}=report;
+function scanCoverage(report: InspectionReport, grouped:GroupedReport, query:string): HTMLElement {
+  const {roots}=report;
   const layout=node("div","","scan-coverage");
-  const summary=node("section","","panel coverage-summary");
-  const state=report.status==="completed"?(report.totalSizeComplete?"Completed":"Partial sizes"):report.status==="cancelled"?"Cancelled":"Limited";
-  const head=node("div","","panel-heading");
-  head.append(node("h3",coverageCopy.measured),node("span",state,state==="Completed"?"scan-chip":"scan-chip attention"));
-  const scope=node("p",pathName(report.root),"hint");scope.title=report.root;
-  summary.append(head,node("strong",sizeLabel(stats.totalLogicalBytes,report.totalSizeComplete&&report.status==="completed"),"coverage-size"),scope);
-  const counts=node("div","","coverage-counts");
-  for(const [label,count,symbol] of [[coverageCopy.files,stats.filesScanned,"file"],[coverageCopy.folders,stats.directoriesScanned,"folder"]] as const){
-    const item=node("div");item.append(icon(symbol),node("strong",formatCount(count)),node("span",label));counts.append(item);
-  }
-  summary.append(counts);
-  const notes = scanNotes(report, query);
-  const issues=node("section","","panel scan-diagnostics");
-  issues.append(node("h3",coverageCopy.title), node("p",notes.summary));
-  const counters=node("div","","diagnostic-counts");
-  for (const {label,explanation,count} of notes.reasons) {
-    const row = document.createElement("details");
-    const reason = node("summary",label);
-    reason.append(node("strong",formatCount(count)));
-    row.append(reason,node("p",explanation,"hint"));
-    counters.append(row);
-  }
-  if (notes.reasons.length) issues.append(counters);
-  if (notes.logCount) {
-    const log = document.createElement("details");
-    log.className = "coverage-log";
-    log.append(node("summary",coverageCopy.log(formatCount(notes.logCount))));
-    if (query.trim()) {
-      log.open = true;
-      log.append(node("p",coverageCopy.filtered(formatCount(notes.messages.length),formatCount(report.warnings.length)),"hint"));
-    }
-    for (const message of notes.messages) log.append(node("p",message,"report-path"));
-    if (report.warningsOmitted) log.append(node("p",coverageCopy.omitted(formatCount(report.warningsOmitted)),"hint"));
-    issues.append(log);
-  }
-  layout.append(summary,issues);
+  layout.append(scanSnapshot(report,scanReadout(report,grouped),"details",query));
   const locations=node("section","","panel coverage-locations");
-  locations.append(node("h3",`Scanned locations (${formatCount(roots.length)})`));
+  locations.append(node("h3",coverageCopy.locations(formatCount(roots.length))));
   const measured=(root:InspectionReport["roots"][number])=>root.status==="completed"||root.status==="limited"||root.status==="cancelled";
   const total=roots.reduce((sum,r)=>measured(r)?sum+BigInt(r.logicalBytes):sum,0n);
-  if(total>0n)locations.append(node("p","Share of measured bytes by location","hint"));
+
   const labels={completed:"Completed",limited:"Limited",cancelled:"Cancelled",failed:"Inaccessible",notScanned:"Not scanned",excluded:"Excluded"};
   const rootRow=(root:InspectionReport["roots"][number])=>{
     const row=document.createElement("details");row.className="coverage-root";
     const heading=node("summary"),line=node("span","","coverage-line");
-    const rootLabel = root.status === "completed" && !root.sizeComplete ? "Partial sizes" : labels[root.status];
+    const rootLabel = root.status === "completed" && !root.sizeComplete ? coverageCopy.state.partial : labels[root.status];
     const name=[report.aiRootOwners?.[root.path],pathName(root.path)].filter(Boolean).join(" · ");
     line.append(icon("folder"),node("strong",name,"coverage-path"),node("span",rootLabel,"scan-chip"+(root.status==="excluded"||root.status==="completed"&&root.sizeComplete?"":" attention")));
     row.open=Boolean(query.trim())&&!name.toLowerCase().includes(query.trim().toLowerCase());
     heading.append(line);heading.title=root.path;row.append(heading,node("p",root.path,"report-path"));
     if(measured(root)){
-      const size=sizeLabel(root.logicalBytes,root.sizeComplete&&root.status==="completed");
+      const size=formatBytes(root.logicalBytes);
       line.append(node("strong",size,"coverage-bytes"));
       if(total>0n){
         const bar=document.createElement("progress");bar.max=1;bar.value=Number(BigInt(root.logicalBytes))/Number(total);
@@ -264,7 +231,9 @@ function scanCoverage(report: InspectionReport, query:string): HTMLElement {
     if(root.error)row.append(node("p",root.error,"warning"));
     attachReveal(row,[root.path]);return row;
   };
-  const matching=roots.filter(root=>root.path.toLowerCase().includes(query.trim().toLowerCase()));
+  const needle=query.trim().toLowerCase();
+  const matching=roots.filter(root=>[root.path,report.aiRootOwners?.[root.path]].some(value=>value?.toLowerCase().includes(needle)));
+  matching.sort((a,b)=>Number(b.logicalBytes)-Number(a.logicalBytes));
   locations.append(matching.length?paged(matching,rootRow):empty(query?"No matching location.":"No location details in this report."));layout.append(locations);
   const method = document.createElement("details");
   method.className = "panel coverage-notes";
@@ -304,7 +273,6 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
     const overview = node("div", "", "ai-map-overview");
     overview.append(storageSummary(grouped, report, undefined, true));
     container.append(overview);
-    if (report.scope==="ai") container.append(spikePanel(report));
     if (grouped.ai.length) {
       const visible = sortGroups(filterGroups(grouped.ai, query), sort);
       const locations = node("section", "", "panel map-locations");
@@ -318,6 +286,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
       overview.append(map);
       container.append(locations);
     }
+    if(report.scope==="ai")container.append(spikePanel(report));
   }
   if (view === "ai") container.append(storageReview(report,()=>navigate("details")),modelInventory(report, false));
   const sessions = report.growth?.sessions;
@@ -327,7 +296,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
   if(view==="overview"){
     const panel=node("section","","panel overview-profile");
     const total=node("div","","overview-total");
-    const complete=report.totalSizeComplete&&report.status==="completed";
+    const complete=scanState(report)==="completed";
     total.append(node("h3",coverageCopy.measured),node("strong",sizeLabel(report.stats.totalLogicalBytes,complete),"coverage-size"),
       node("p",`${coverageCopy.files} · ${formatCount(report.stats.filesScanned)}`,"hint"));
     if(report.stats.recognizedLogicalBytes!==report.stats.totalLogicalBytes)total.append(node("p",`${coverageCopy.recognized} · ${sizeLabel(report.stats.recognizedLogicalBytes,complete)}`,"hint"));
@@ -348,11 +317,11 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
     panel.append(total,chart);container.append(panel,storageReview(report,()=>navigate("details")));
   }
   const groupSummaryTruncated = report.resultsTruncated && view !== "largest";
-  if (groupSummaryTruncated || (view !== "details" && (!report.totalSizeComplete || report.status !== "completed"))) {
+  if (view!=="details" && view!=="ai" && (groupSummaryTruncated || scanState(report)!=="completed")) {
     const notice = node("div", "", "result-notice");
-    notice.append(node("span", groupSummaryTruncated ? "Group summaries are limited. All measured files and folders are available in Large items." : coverageCopy.partialNotice));
+    notice.append(node("span", groupSummaryTruncated ? coverageCopy.groupLimit : coverageCopy.partialNotice));
     const details = document.createElement("button"); details.type = "button"; details.className = "text-button"; details.textContent = "View details";
-    details.addEventListener("click", () => navigate("details")); if(view!=="details")notice.append(details); container.append(notice);
+    details.addEventListener("click", () => navigate("details")); notice.append(details); container.append(notice);
   }
   const projects = sortGroups(filterGroups(grouped.projects, query), sort, view === "projects");
   const protectedGroups = filterGroups(grouped.protected, query);
@@ -396,7 +365,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
   }
   if (view === "largest") container.append(renderSizeBrowser(report.sizeIndexId, minimumBytes, query,locationLookup(report,grouped,workspaces)));
   if (view === "details") {
-    container.append(scanCoverage(report,query));
+    container.append(scanCoverage(report,grouped,query));
     if (protectedGroups.length) container.append(section("Protected data", protectedGroups.length), paged(protectedGroups, group => groupCard(group)));
   }
   return container;

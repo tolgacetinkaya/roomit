@@ -1,5 +1,6 @@
 //! Local, minute-resolution statistics for samples requested by the desktop UI.
-//! No process identifiers, adapter names, paths or network endpoints are retained.
+//! Usage summaries add project labels and opaque IDs, never full paths or commands.
+pub(crate) mod usage;
 use crate::{gpu, inventory, monitor::{ProcessRow, Snapshot}};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,7 @@ static TOOLS: LazyLock<Vec<String>> = LazyLock::new(|| {
     inventory::catalog().into_iter().map(|tool| tool.id).collect()
 });
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Value {
     total: Option<f64>,
     partial: bool,
@@ -33,7 +34,7 @@ impl Value {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Sample {
     cpu: Value,
     ram: Value,
@@ -45,7 +46,7 @@ struct Sample {
 impl Sample {
     fn include(&mut self, process: &ProcessRow) {
         self.cpu.add(process.cpu_percent.map(f64::from));
-        self.ram.add(process.memory_bytes.parse::<u64>().ok().map(|n| n as f64));
+        self.ram.add(process.memory_bytes.as_deref().and_then(|v| v.parse::<u64>().ok()).map(|n| n as f64));
         let tcp = process.tcp.as_ref();
         if tcp.is_some_and(|row| row.connections == 0) { return; }
         let measured = tcp.filter(|row| row.measured > 0);
@@ -182,12 +183,14 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
             data TEXT NOT NULL, PRIMARY KEY(tool,minute)
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS expiry ON minutes(minute);")?;
+    usage::init(&db)?;
     Ok(db)
 }
 
 fn minute(ms: u64) -> u64 { ms / MINUTE * MINUTE }
 
-fn write(db: &mut Connection, snapshot: &Snapshot) -> rusqlite::Result<()> {
+fn write(db: &mut Connection, snapshot: &Snapshot, groups: &[crate::monitor::attribution::Group],
+    previous_ms: Option<u64>) -> rusqlite::Result<()> {
     let at = snapshot.sampled_at_ms;
     let start = minute(at);
     let tx = db.transaction()?;
@@ -195,7 +198,10 @@ fn write(db: &mut Connection, snapshot: &Snapshot) -> rusqlite::Result<()> {
     let last: u64 = tx.query_row("SELECT last_ms FROM minutes WHERE tool=?1
         ORDER BY minute DESC LIMIT 1", [ALL], |r| r.get(0)).optional()?.unwrap_or(0);
     if at <= last { return Ok(()); }
-    for (id, sample) in aggregate(snapshot) {
+    let samples = aggregate(snapshot);
+    let previous = previous_ms.filter(|&t| t == last && at - t <= 6_000);
+    usage::record(&tx, snapshot, groups, &samples, previous)?;
+    for (id, sample) in samples {
         let prior: Option<String> = tx.prepare_cached(
             "SELECT data FROM minutes WHERE tool=?1 AND minute=?2"
         )?.query_row(params![id, start], |r| r.get(0)).optional()?;
@@ -248,11 +254,13 @@ struct Writer {
 pub(crate) struct Store {
     path: PathBuf,
     writer: Arc<Mutex<Writer>>,
+    policy: Arc<Mutex<Option<usage::Policy>>>,
 }
 
 impl Store {
     pub fn new(directory: PathBuf) -> Self {
-        Self { path: directory.join("resource-history").join("minutes.sqlite3"), writer: Arc::default() }
+        Self { path: directory.join("resource-history").join("minutes.sqlite3"),
+            writer: Arc::default(), policy: Arc::default() }
     }
 
     pub fn directory(&self) -> &Path {
@@ -271,28 +279,39 @@ impl Store {
             // A corrected system clock must not leave a future last_ms blocking
             // new samples. Allow one minute for late or out-of-order reads.
             db.execute("DELETE FROM minutes WHERE minute>?1", [minute(now) + MINUTE]).map_err(|_| UNAVAILABLE)?;
+            usage::prune(db, now).map_err(|_| UNAVAILABLE)?;
             writer.pruned = cutoff;
         }
         Ok(db)
     }
 
+    #[cfg(test)]
+    fn record(&self, sample: &Snapshot) {
+        self.record_usage(sample, &[], None);
+    }
+
     // Called inside the live sampler's blocking task, after dropping the sampler lock.
-    pub fn record(&self, sample: &Snapshot) {
+    pub fn record_usage(&self, sample: &Snapshot, groups: &[crate::monitor::attribution::Group],
+        previous_ms: Option<u64>) {
         let Ok(mut writer) = self.writer.lock() else { return; };
         let result = self.connection(&mut writer, sample.sampled_at_ms)
-            .and_then(|db| write(db, sample).map_err(|_| UNAVAILABLE));
+            .and_then(|db| write(db, sample, groups, previous_ms).map_err(|_| UNAVAILABLE));
         writer.failed = result.is_err();
     }
 
-    fn read(&self, tool: Option<&str>, bounds: &[u64], now: u64) -> Result<History, &'static str> {
+    fn reader(&self, now: u64) -> Result<Connection, &'static str> {
         {
             let mut writer = self.writer.lock().map_err(|_| UNAVAILABLE)?;
             if writer.failed { return Err(UNAVAILABLE); }
             self.connection(&mut writer, now)?;
         }
         // A week of history must not hold the sampling lock.
-        let mut db = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| UNAVAILABLE)?;
+        Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| UNAVAILABLE)
+    }
+
+    fn read(&self, tool: Option<&str>, bounds: &[u64], now: u64) -> Result<History, &'static str> {
+        let mut db = self.reader(now)?;
         let tx = db.transaction().map_err(|_| UNAVAILABLE)?;
         query(&tx, tool, bounds, now).map_err(|_| UNAVAILABLE)
     }

@@ -52,3 +52,22 @@ test("folder scope keeps parent directories out of the summary",()=>{
   assert.equal(result.scope,"Folder · workspace");
   assert.equal(result.largestTool,null);
 });
+
+test("linked entries and missing coverage qualify totals even in older completed snapshots",()=>{
+  for(const key of ["skippedLinks","skippedMounts","skippedSpecial","errors"]){
+    const result=scanReadout({...report,stats:{...report.stats,[key]:9}},groups);
+    assert.equal(result.complete,false,key);
+    assert.equal(result.total,100n);
+  }
+  assert.equal(scanReadout({...report,roots:[{...report.roots[0],sizeComplete:false}]},groups).complete,false);
+  assert.equal(scanReadout({...report,stats:{...report.stats,excludedEntries:7}},groups).complete,true);
+});
+
+test("a selected folder keeps its own AI subtotal and empty state",()=>{
+  const selected={...report,scope:"recursive",root:"C:/Data/Demo",aiToolId:null};
+  const model=scanReadout(selected,{ai:[{...groups.ai[0],logicalBytes:"42"}]});
+  assert.equal(model.scope,"Folder · Demo");
+  assert.equal(model.total,42n);
+  assert.equal(scanReadout({...selected,totalSizeComplete:false},{ai:[]}).complete,false);
+  assert.equal(scanReadout(selected,{ai:[]}).total,0n);
+});

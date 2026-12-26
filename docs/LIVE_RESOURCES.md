@@ -1,5 +1,44 @@
 # Live resources
 
+## AI usage and project attribution
+
+Open **Live resources → Usage**. Choose **Today**, **7 days** or **30 days**.
+Each period ends with the current, unfinished local day. This view starts
+collecting data with the first supported build. It cannot reconstruct usage
+from older charts, chat timestamps or saved storage reports.
+
+- **AI tools** ranks tools by observed running time. Expand a tool to see its
+  projects, last observation and daily pattern.
+- **Projects** groups the same activity by project. Expand a project to see
+  which tools contributed. Same-named folders get a short ID. **Unassigned**
+  retains all activity without reliable project evidence.
+- Use **Sort by** and **Average** or **Peak** to compare CPU, RAM, GPU,
+  download and upload. Missing counters stay unavailable. Apple GPU readings
+  are estimates. Rates cover observed TCP traffic.
+
+Time counts between consecutive samples at most six seconds apart, and only
+when a group was present at both ends. The total counts overlapping tools
+once. Each row has its own clock, so individual times can overlap. An idle
+tool can still accumulate running time. Roomit cannot determine keyboard
+activity, prompt duration or time spent on a specific task from these readings.
+Parent rows use independent measurements because peaks can occur at different
+times. Averages cover available samples while the group was observed.
+
+For recognized CLI processes Roomit checks the working directory against
+project markers such as `.git`, `package.json` and `Cargo.toml`. It uses the
+nearest supported root. Shared desktop processes, background servers,
+helpers, ambiguous launch options, excluded or inaccessible paths and missing
+markers can all leave work unassigned. A working folder is an association,
+not proof that the process worked exclusively on that project. No chat
+content is needed. A storage scan is optional.
+
+Usage shares the local history database and sampler. It keeps separate
+15-minute aggregates for up to 31 days, including short project folder
+names and hashed identifiers. Changed exclusions affect new observations.
+Previous summaries expire normally. Full paths, command lines, PIDs and
+network endpoints are absent from these summaries. No project attribution
+is exported through MCP.
+
 ## AI resource history
 
 Open **Live resources → History**. Select all recognized AI tools or a
@@ -29,10 +68,10 @@ Pausing monitoring, hiding the document or closing Roomit stops new samples.
 An individual tool has no entries while it is absent. There is no background
 service or reconstruction of missing periods.
 
-Roomit keeps eight days of summaries in a local SQLite database under
+Roomit keeps eight days of minute summaries in a local SQLite database under
 `resource-history` in the app's local data directory. It prunes expired
-rows when the store is used. Only tool IDs, timestamps and aggregate
-statistics are stored. No process names, PIDs, project paths or network
+rows when the store is used. The minute chart records only tool IDs,
+timestamps and aggregate statistics. No process names, PIDs, project paths or network
 addresses are saved here. History survives restart and is independent
 of saved storage scans.
 
@@ -192,6 +231,24 @@ Open **Live resources → Virtual devices**. The first visit reads local device
 registrations. Use **Refresh devices** after creating or removing a device.
 Roomit never boots a device, launches adb or simctl, or starts a service.
 
+Use **Add AVD folder** to include a project with a `.local/avd` directory
+or select the device directory itself. Roomit remembers the selected paths
+locally. Removing a location from the list leaves the files in place.
+
+**Review AVD removal** is a separate, permanent operation available only in
+the desktop UI. Check the device, descriptor, folder, sizes and snapshot loss.
+You must acknowledge data loss and confirm in a native dialog within two
+minutes. Close all Android emulators and QEMU first. Roomit rechecks file
+identities, metadata and known references before removing the paired files.
+The installed Android SDK Command-line Tools (latest) and a compatible JDK
+are required. Roomit checks the SDK list, device ID, registration and actual
+data directory, including relocated devices. It requests deletion through
+the SDK only after confirmation, then lists devices again and verifies both
+paths are absent. Shared images and Apple simulators are outside the operation.
+An ambiguous match, active emulator, missing configuration or lock blocks
+removal. SDK failure can leave partial data. Check both paths in Android Studio
+before retrying. There is no automatic undo.
+
 | Platform | Configuration | Live evidence |
 | --- | --- | --- |
 | Android Emulator on Windows and macOS | AVD index files in Android user and emulator homes, including ANDROID_AVD_HOME, and the referenced .avd configuration | SDK emulator or QEMU executable with a unique AVD argument |
@@ -244,4 +301,4 @@ privilege elevation. Missing or unexpected output stays unavailable.
 Physical Apple silicon validation is still pending.
 
 See [AI insights](AI_INSIGHTS.md) for soft budgets, agent activity periods
-and estimated token costs.
+and [Codex usage limits](AI_INSIGHTS.md#codex-usage-limits).

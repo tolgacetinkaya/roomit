@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn custom_project_uses_named_local_avds_and_skips_redirection() {
+    let temp=tempfile::tempdir().unwrap();
+    let root=dunce::canonicalize(temp.path()).unwrap();
+    let project=root.join("demo");
+    let avd=project.join(".local/avd");
+    let cfg="avd.name=<build>\nimage.sysdir.1=system-images/android-36/flavor/x86_64";
+    for id in ["Phone_36","CI","Tablet","Excluded","Redirected"] {
+        let folder=avd.join(format!("{id}.avd"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("config.ini"),cfg).unwrap();
+        let target=if id=="Redirected"{root.join("other.avd")}else{folder};
+        fs::write(avd.join(format!("{id}.ini")),format!("path={}",target.display())).unwrap();
+    }
+    fs::create_dir_all(root.join("other.avd")).unwrap();
+    fs::write(root.join("other.avd/config.ini"),cfg).unwrap();
+    let policy=Exclusions::new(&[avd.join("Excluded.avd")],false);
+    let cancel=AtomicBool::new(false);
+    let mut reader=Reader::new(&policy,&cancel);
+    reader.android(&[],&[],&[project,avd,root.join("offline")],&root).unwrap();
+    let result=reader.scan(false, |_|panic!()).unwrap();
+    assert_eq!(result.devices.iter().map(|d|d.name.as_str()).collect::<Vec<_>>(),["CI","Phone_36","Tablet"]);
+    assert_eq!(result.images.len(),1);
+    assert_eq!(result.locations[0].status,"ready");
+    assert_eq!(result.locations[1].status,"duplicate");
+    assert_eq!(result.locations[2].status,"unavailable");
+}
+
+#[test]
 fn moved_avds_share_one_image_and_skip_excluded_files_and_links() {
     let temp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(temp.path()).unwrap();
@@ -22,7 +50,7 @@ fn moved_avds_share_one_image_and_skip_excluded_files_and_links() {
     let policy = Exclusions::new(&[root.join("moved-Phone.avd/data")],false);
     let cancel = AtomicBool::new(false);
     let mut reader = Reader::new(&policy,&cancel);
-    reader.android(&[base.clone(),base], &[root.clone(),root]).unwrap();
+    reader.android(&[base.clone(),base], &[root.clone(),root.clone()], &[], &root).unwrap();
     let result = reader.scan(true, |_|{}).unwrap();
     assert_eq!(result.devices.len(),2);
     assert_eq!(result.images.len(),1);
@@ -54,7 +82,7 @@ fn unavailable_and_unsafe_paths_are_not_zero_sized_devices() {
     let policy = Exclusions::new(&[],false);
     let cancel = AtomicBool::new(false);
     let mut reader = Reader::new(&policy,&cancel);
-    reader.android(&[root],&[]).unwrap();
+    reader.android(std::slice::from_ref(&root),&[],&[],&root).unwrap();
     let result = reader.scan(false, |_|panic!()).unwrap();
     assert_eq!(result.devices.len(),1);
     assert!(result.devices[0].disk.is_none());
@@ -112,14 +140,41 @@ fn local_android_measurement() {
     let policy = Exclusions::new(&excluded,false);
     let cancel = AtomicBool::new(false);
     let mut reader = Reader::new(&policy,&cancel);
-    let (avds,sdks) = paths(&computer::user_home().unwrap());
-    reader.android(&avds,&sdks).unwrap();
+    let home = computer::user_home().unwrap();
+    let (avds,sdks) = paths(&home);
+    let extra: Vec<PathBuf> = std::env::var_os("ROOMIT_TEST_AVD_ROOT").map(PathBuf::from).into_iter().collect();
+    reader.android(&avds,&sdks,&extra,&home).unwrap();
     let result = reader.scan(true, |_|{}).unwrap();
     println!("Devices {}, images {}, skipped {}",result.devices.len(),result.images.len(),result.skipped);
     assert!(!result.devices.is_empty());
+    if let Some(path)=extra.first() {
+        let base=dunce::canonicalize(path).unwrap();
+        let matches=result.devices.iter().filter(|d|d.path.starts_with(&base)).collect::<Vec<_>>();
+        assert!(!matches.is_empty());
+        assert!(matches.iter().all(|d|d.name!="<build>"));
+        println!("Devices in selected folder {}",matches.len());
+    }
     for device in result.devices {
         let usage = device.disk.unwrap();
         println!("Logical {}, allocated {:?}, snapshots {}, partial {}",usage.logical,usage.allocated,usage.snapshots,usage.partial);
         assert!(usage.allocated.is_some());
     }
+}
+
+#[test]
+fn registered_custom_avd_uses_the_recorded_disk_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(temp.path()).unwrap();
+    let home = root.join("custom");
+    let data = root.join("other-drive/Android/Device data.avd");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    fs::write(home.join("Pixel_10_Pro.ini"),format!("path={}\ntarget=android-37.0",data.display())).unwrap();
+    fs::write(data.join("config.ini"),"AvdId=Pixel_10_Pro\navd.ini.displayname=Pixel 10 Pro\nimage.sysdir.1=system-images/android-37.0/google_apis_playstore/x86_64").unwrap();
+    let policy=Exclusions::new(&[],false);
+    let cancel=AtomicBool::new(false);
+    let mut reader=Reader::new(&policy,&cancel);
+    reader.android(&[],&[],&[home],&root).unwrap();
+    assert_eq!(reader.report.devices.len(),1);
+    assert_eq!(reader.report.devices[0].path,data);
 }

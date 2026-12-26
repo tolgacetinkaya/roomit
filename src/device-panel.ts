@@ -1,5 +1,6 @@
 import {Channel,invoke,isTauri} from "@tauri-apps/api/core";
-import {matchDevices,totalAllocated} from "./device-model";
+import {open} from "@tauri-apps/plugin-dialog";
+import {matchDevices,totalAllocated,savedAvdLocations} from "./device-model";
 import type {DeviceInventory,DeviceSample,DeviceUsage,VirtualDevice} from "./device-model";
 import {deviceCopy as copy} from "./locales/en-devices";
 import {ideCopy as common} from "./locales/en-ide";
@@ -10,6 +11,8 @@ import {formatBytes} from "./report";
 import {revealActions} from "./reveal";
 import "./ide.css";
 import "./devices.css";
+
+const locationKey="roomit.avd.locations.v1";
 
 function node<T extends keyof HTMLElementTagNameMap>(tag:T,text="",cls=""){
   const item=document.createElement(tag);
@@ -34,7 +37,9 @@ function metric(label:string){
   return {item,value};
 }
 
-function deviceRow(device:VirtualDevice){
+type RemovalPreview={token:string;name:string;avdId:string;path:string;descriptor:string;disk:DeviceUsage};
+
+function deviceRow(device:VirtualDevice,reviewAvd:(id:string)=>void){
   const details=node("details","","ide-group device-row");
   details.dataset.owner=device.path;
   const summary=node("summary"),identity=node("span","","device-identity");
@@ -60,6 +65,14 @@ function deviceRow(device:VirtualDevice){
   const location=node("div","","ide-folder device-location");
   location.append(node("span",device.path),revealActions([device.path]));
   body.append(stats,process,location);
+  if(device.platform==="Android"){
+    const review=node("button",copy.review,"text-button");
+    review.type="button";
+    review.disabled=!isTauri();
+    review.setAttribute("aria-haspopup","dialog");
+    review.onclick=()=>reviewAvd(device.id);
+    body.append(review);
+  }
   details.append(summary,body);
   return {details,device,status,process,cpu:cpu.value,ram:ram.value,gpu:gpu.value};
 }
@@ -68,11 +81,15 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
   const element=node("div","","ide-panel device-panel"),panel=node("section","","panel");
   const heading=node("div","","panel-heading"),count=node("span","","hint");
   const refresh=node("button",copy.refresh,"secondary"),measure=node("button",copy.measure,"secondary");
-  refresh.type=measure.type="button";
-  refresh.disabled=measure.disabled=!isTauri();
+  const add=node("button",copy.add,"secondary");
+  const locations=node("details","","device-notes"),locationList=node("div");
+  const locationSummary=node("summary",copy.locations);
+  locations.append(locationSummary,node("p",copy.locationHint,"hint"),locationList);
+  refresh.type=measure.type=add.type="button";
+  refresh.disabled=measure.disabled=add.disabled=!isTauri();
   const title=node("div","","device-title"),actions=node("div","","device-actions");
   title.append(node("h2",copy.title),count);
-  actions.append(refresh,measure);
+  actions.append(add,refresh,measure);
   heading.append(title,actions);
   const message=node("p","","hint"),coverage=node("p","","hint");
   message.setAttribute("role","status");
@@ -81,13 +98,111 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
   const notes=node("details","","device-notes"),warnings=node("p","","hint");
   notes.append(node("summary",copy.detail),node("p",copy.scope,"hint"),node("p",copy.deviceHint,"hint"),
     node("p",copy.bootNote,"hint"),node("p",copy.storageNote,"hint"));
-  panel.append(heading,message,total,list,coverage,images,warnings,notes);
+  panel.append(heading,message,total,list,coverage,images,warnings,locations,notes);
   images.hidden=true;
-  element.append(panel);
+  const preview=node("dialog","","device-impact");
+  preview.setAttribute("aria-label",copy.review);
+  element.append(panel,preview);
 
   let report:DeviceInventory|null=null,rows:ReturnType<typeof deviceRow>[]=[];
   let measuredAt="",scanId="",cancelling=false,attempted=false;
   let sample:DeviceSample|null=null,mode:MemoryMode="both",unavailable="";
+  let avdLocations:string[]=[],storageReady=true;
+  let reviewing=false;
+  try {avdLocations=savedAvdLocations(localStorage.getItem(locationKey));}
+  catch {storageReady=false;}
+
+  async function reviewRemoval(id:string){
+    if(reviewing||scanId||blocked()){message.textContent=common.busy;return;}
+    reviewing=true;
+    setBusy(true);
+    message.textContent=copy.checking;
+    let removed=false,attemptedRemoval=false,failed="";
+    try{
+      const target=await invoke<RemovalPreview>("preview_avd_removal",{id});
+      if(!element.getClientRects().length){message.textContent="";return;}
+      const {name,avdId,path,descriptor,disk}=target;
+      const cancel=node("button",common.cancel,"secondary"),confirm=node("button",copy.confirm,"secondary");
+      cancel.type=confirm.type="button";
+      cancel.autofocus=true;
+      const consent=node("label"),check=node("input");
+      check.type="checkbox";
+      confirm.disabled=true;
+      check.onchange=()=>{confirm.disabled=!check.checked;};
+      consent.append(check,copy.acknowledge);
+      const buttons=node("div","","device-actions");
+      buttons.append(cancel,confirm);
+      const checks=node("ul");
+      for(const item of copy.checks)checks.append(node("li",item));
+      const impact=node("div","","device-loss");
+      impact.append(node("strong",copy.warning+" · "+name),node("p",copy.loss));
+      preview.replaceChildren(node("h2",copy.review),node("strong",name),node("p",copy.sdkId+" · "+avdId,"hint"),
+        node("strong",copy.verified),checks,
+        node("strong",copy.registration),node("p",descriptor,"hint"),
+        node("strong",copy.folder),node("p",path,"hint"),
+        node("p",[copy.disk+" · "+allocation(disk),copy.logical+" · "+formatBytes(disk.logical),
+          copy.snapshots+" · "+formatBytes(disk.snapshots)].join(" / ")),
+        impact,node("p",copy.safety,"hint"),consent,buttons);
+      message.textContent="";
+      const proceed=await new Promise<boolean>(resolve=>{
+        preview.returnValue="";
+        preview.onclose=()=>resolve(preview.returnValue==="reviewed");
+        cancel.onclick=()=>preview.close();
+        confirm.onclick=()=>{if(check.checked)preview.close("reviewed");};
+        preview.showModal();
+      });
+      if(!proceed)return;
+      message.textContent=copy.confirming;
+      attemptedRemoval=true;
+      removed=await invoke<boolean>("confirm_avd_removal",{token:target.token});
+      message.textContent=removed?copy.removed:common.cancelled;
+    }catch(error){
+      failed=String(error);
+      message.textContent=failed;
+      message.scrollIntoView({block:"nearest"});
+    }finally{
+      preview.replaceChildren();
+      reviewing=false;
+      setBusy(false);
+    }
+    if(removed||attemptedRemoval&&failed){
+      await scan(false);
+      message.textContent=[removed?copy.removed:failed,message.textContent].filter(Boolean).join(" ");
+      message.scrollIntoView({block:"nearest"});
+    }
+  }
+
+  function showLocations(){
+    locationSummary.textContent=copy.locations+" ("+avdLocations.length+")";
+    locationList.replaceChildren();
+    if(!storageReady)locationList.append(node("p",copy.sessionOnly,"warning"));
+    for(const path of avdLocations){
+      const item=node("div","","ide-folder device-location-choice");
+      const text=node("div"),unlink=node("button",copy.unlink,"text-button");
+      const status=report?.locations?.find(location=>location.path===path)?.status;
+      text.append(node("span",path),node("small",status?copy.locationStatus[status]:copy.pending));
+      unlink.type="button";
+      unlink.setAttribute("aria-label",copy.unlink+" "+path);
+      unlink.onclick=()=>void scan(false,avdLocations.filter(value=>value!==path));
+      item.append(text,unlink);
+      locationList.append(item);
+    }
+  }
+  showLocations();
+
+  add.onclick=async()=>{
+    if(reviewing||scanId||blocked()){message.textContent=common.busy;return;}
+    try{
+      add.disabled=true;
+      const path=await open({directory:true,multiple:false,canCreateDirectories:false,
+        title:copy.picker,fileAccessMode:"scoped"});
+      if(!path)return;
+      if(avdLocations.includes(path)){message.textContent=copy.locationStatus.duplicate;return;}
+      locations.open=true;
+      await scan(false,[...avdLocations,path],path);
+    }catch{message.textContent=copy.pickError;}
+    finally{add.disabled=!!scanId;}
+  };
 
   function renderLive(){
     if(!report)return;
@@ -108,7 +223,8 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
       row.status.classList.toggle("device-running",Boolean(reading));
       row.process.textContent=reading?copy.processes+" · "+reading.count:"";
       row.cpu.textContent=reading?percentText(reading.cpu):"—";
-      row.ram.textContent=reading&&sample?memoryText(reading.memory,sample.memoryTotal,mode):"—";
+      row.ram.textContent=reading&&sample?reading.memory===null?copy.unavailable:
+        memoryText(reading.memory,sample.memoryTotal,mode):"—";
       row.gpu.textContent=reading?gpuText(reading.gpu):"—";
       row.gpu.title=reading?.gpu.reason??"";
     }
@@ -129,7 +245,7 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
     }
     report=next;
     list.replaceChildren();
-    rows=next.devices.map(deviceRow);
+    rows=next.devices.map(device=>deviceRow(device,reviewRemoval));
     if(!rows.length)list.append(node("p",copy.empty,"hint"));
     for(const row of rows){
       row.details.open=opened.has(row.device.path);
@@ -155,12 +271,12 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
     renderLive();
   }
 
-  async function scan(disk:boolean){
-    if(scanId||blocked()){message.textContent=common.busy;return;}
+  async function scan(disk:boolean,selection=avdLocations,added?:string){
+    if(reviewing||scanId||blocked()){message.textContent=common.busy;return;}
     attempted=true;
     const id="devices-"+crypto.getRandomValues(new Uint32Array(4)).join("-");
     scanId=id;
-    refresh.disabled=true;
+    refresh.disabled=add.disabled=true;
     measure.textContent=common.cancel;
     message.textContent=disk?copy.measuring:copy.discovering;
     setBusy(true);
@@ -169,16 +285,29 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
       onProgress.onmessage=count=>{
         if(scanId===id&&!cancelling)message.textContent=count.toLocaleString("en-US")+" "+common.visited;
       };
-      const next=await invoke<DeviceInventory>("virtual_devices",{scanId:id,disk,onProgress});
+      const next=await invoke<DeviceInventory>("virtual_devices",{scanId:id,disk,onProgress,avdLocations:selection});
       if(cancelling){message.textContent=common.cancelled;return;}
+      if(added){
+        const status=next.locations?.find(item=>item.path===added)?.status??"unavailable";
+        if(status!=="ready"){message.textContent=copy.locationStatus[status];return;}
+      }
+      if(selection!==avdLocations){
+        if(storageReady){
+          try{localStorage.setItem(locationKey,JSON.stringify(selection));}
+          catch{message.textContent=copy.saveError;return;}
+        }
+        avdLocations=selection;
+        measuredAt="";
+      }
       render(next,disk);
+      showLocations();
       message.textContent="";
     }catch(error){
       message.textContent=cancelling?common.cancelled:String(error);
     }finally{
       scanId="";
       cancelling=false;
-      refresh.disabled=measure.disabled=false;
+      refresh.disabled=measure.disabled=add.disabled=false;
       measure.textContent=measuredAt?copy.remeasure:copy.measure;
       setBusy(false);
     }

@@ -100,21 +100,33 @@ Grant access only if you are comfortable sharing which tools have budgets.
 | `not_detected` | Roomit could not identify a running process for this tool. |
 | `within_budget` | All configured readings are available and below their thresholds. |
 
-## Review activity and token costs
+## Review agent activity
 
 **Live resources → Apps** includes **Agent activity timeline**. It retains
 up to 120 observed tool periods in memory. A gap longer than six seconds
 starts another period. The peaks cover all recognized processes for a tool.
 They do not identify individual prompts, tasks or subagents.
 
-Run **Scan AI data**, then choose **Tokens and estimated cost → Read token
-usage**. This explicitly reads indexed local Codex and Claude Code JSONL
-records. Roomit extracts usage counters locally and deduplicates repeated
-Claude message IDs. It uses the last available cumulative Codex record in
-the final 256 KiB of each file. Reads are bounded to 128 MiB per tool.
-Missing events, compressed records and copied sessions can affect totals.
-Enter your own USD rates per million tokens under **Estimate cost**.
-These estimates cannot establish actual billing or subscription costs.
+## Codex usage limits
+
+**Live resources → Limits** uses the installed Codex CLI and its existing
+session. The [app server](https://learn.chatgpt.com/docs/app-server) receives
+only the startup handshake and `account/rateLimits/read`. The CLI handles
+authentication. Roomit neither opens credential files nor stores the raw
+response. It never requests a reset credit or runs a model.
+
+Every reported quota window has its own percentage and reset time. A weekly
+window is 10,080 minutes, independent of its primary or secondary slot.
+Remaining allowance is 100 minus usedPercent. Reset timestamps are Unix
+seconds displayed in the local time zone. Limits apply across projects.
+They cannot be derived from local token counts or used to infer billing.
+Compare the same account and window in the CLI with `/status`.
+
+While visible, Roomit refreshes every three minutes on this tab, or across
+views when the low allowance switch is on. A failed refresh or an age of
+five minutes marks the prior reading stale. A passed reset suppresses the
+old percentage until the server replies. Only the switch preference persists.
+The in-app alert uses a threshold of 20% or less on fresh windows.
 
 ## Compare installed packages
 

@@ -27,7 +27,7 @@ schedule or a list of features already available.
 
 - [AI resource management](AI_INSIGHTS.md#manage-ai-resource-budgets)
   provides per-tool soft budgets and a separate read-only MCP permission.
-- [Activity periods and estimated costs](AI_INSIGHTS.md#review-activity-and-token-costs)
+- [Activity periods](AI_INSIGHTS.md#review-agent-activity) and [Codex usage limits](AI_INSIGHTS.md#codex-usage-limits)
   use observed processes and opt-in local usage records.
 - [Repeated dependencies](AI_INSIGHTS.md#compare-installed-packages)
   compares installed packages across selected projects.

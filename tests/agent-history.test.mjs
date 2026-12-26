@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {activityPeriods,estimateCost} from "../src/agent-history.ts";
+import {activityPeriods} from "../src/agent-history.ts";
 
 const proc = (toolId,cpuPercent,memoryBytes="20") => ({toolId,cpuPercent,memoryBytes});
 const empty = {at:0,periods:[]};
@@ -14,6 +14,15 @@ test("activity aggregates known helper processes and keeps distinct observed pea
   assert.equal(observe(next,4000,proc("codex",20)),next);
 });
 
+test("duplicate PIDs do not inflate history and missing RAM never records a zero peak",()=>{
+  const primary = {...proc("codex",5),pid:50};
+  const helper = {...proc("codex",1,null),pid:51};
+  const first = observe(empty,2000,primary,primary,helper);
+  assert.equal(first.periods[0].peakCpu,6);
+  assert.equal(first.periods[0].peakRam,null);
+  assert.equal(observe(first,4000,primary,primary).periods[0].peakRam,20);
+});
+
 test("activity separates absences and observation gaps and bounds history",()=>{
   const first = observe(empty,1000,proc("claude-code",null));
   assert.equal(first.periods[0].peakCpu,null);
@@ -24,13 +33,4 @@ test("activity separates absences and observation gaps and bounds history",()=>{
   assert.equal(history.periods.length,3);
   for (let n=1;n<=150;++n) history=observe(history,12000+7000*n,proc("codex",1));
   assert.equal(history.periods.length,120);
-});
-
-test("estimated cost needs an explicit price for each nonempty category",()=>{
-  const data={input:1_000_000,output:500_000,cacheRead:50_000,cacheWrite:0};
-  assert.equal(estimateCost(data,{}),null);
-  assert.equal(estimateCost(data,{input:2,output:10}),null);
-  assert.equal(estimateCost(data,{input:2,output:10,cacheRead:-1}),null);
-  assert.equal(estimateCost(data,{input:2,output:10,cacheRead:0}),7);
-  assert.equal(estimateCost(data,{input:2,output:10,cacheRead:1}),7.05);
 });

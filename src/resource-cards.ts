@@ -7,7 +7,8 @@ import type {MemoryMode,UsagePoint,ResourceKey} from "./resource-history";
 export interface ResourceSnapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;memoryTotal:string;memoryAvailable?:string;memoryInstalled?:string|null;gpuAi?:GpuReading}
 const el=(tag:string,text="",cls="")=>{const element=document.createElement(tag);element.textContent=text;element.className=cls;return element;};
 export function percentText(value:number|null):string{return value===null?"Unavailable":`${value.toLocaleString("en-US",{maximumFractionDigits:1})}%`;}
-export function memoryText(value:string,total:string,mode:MemoryMode):string {
+export function memoryText(value:string|null,total:string,mode:MemoryMode):string {
+  if(value===null)return "Unavailable";
   const pct=percentText(memoryPercent(value,total));
   return mode==="capacity"?formatMemory(value):mode==="percent"?pct:`${formatMemory(value)} · ${pct}`;
 }

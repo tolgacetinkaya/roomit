@@ -35,6 +35,8 @@ test('tool process totals preserve bytes and distinguish unknown CPU from idle',
  const rows=[{pid:1,name:'codex',toolId:'codex',cpuPercent:null,memoryBytes:'9007199254740993'}, {pid:2,name:'helper',toolId:'codex',cpuPercent:5,memoryBytes:'4'}, {pid:3,name:'chrome',toolId:null,cpuPercent:90,memoryBytes:'5'}];
  assert.deepEqual(toolUsage(rows,'codex'),{processes:2,cpu:null,memory:'9007199254740997'});
  rows[0].cpuPercent=0;assert.equal(toolUsage(rows,'codex').cpu,5);
+ assert.equal(toolUsage([...rows,rows[1]],'codex').cpu,5);
+ assert.equal(toolUsage([{...rows[0],memoryBytes:null}],'codex').memory,null);
  assert.deepEqual(toolUsage(rows,'ollama'),{processes:0,cpu:null,memory:'0'});
 });
 test('GPU text distinguishes valid idle, warmup, missing, partial and unsupported readings',()=>{

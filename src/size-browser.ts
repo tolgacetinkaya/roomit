@@ -14,6 +14,7 @@ try { grid=localStorage.getItem("roomit-size-layout")!=="list"; } catch {}
 
 interface Cursor { sortKey: string; path: string }
 interface SizePage {
+  folderBytes:string|null; folderComplete:boolean;
   entries: SizedEntry[]; total: string | null; first: Cursor | null; last: Cursor | null;
   hasPrevious: boolean; hasNext: boolean;
 }
@@ -44,8 +45,8 @@ function entryCard(entry: SizedEntry, context:LocationContext, maximum:bigint): 
 
 export function renderSizeBrowser(indexId: string, minimum: bigint, search: string, lookup:(path:string)=>LocationContext): HTMLElement {
   const root = node("div", "", "size-browser");
-  root.append(node("p", `${minimum > 0n ? formatBytes(minimum.toString()) + " and above" : "No minimum size"} · Measured files and subfolders`, "size-filter-summary"),
-    node("p", "Bars compare sizes on this page. Folder totals include their contents.", "hint"));
+  const explanation=node("p","","hint");
+  root.append(node("p", `${minimum > 0n ? formatBytes(minimum.toString()) + " and above" : "No minimum size"} · Measured files and subfolders`, "size-filter-summary"),explanation);
   const toolbar=node("div","","size-toolbar");
   const kinds=node("div","","view-switch"),layouts=node("div","","view-switch");
   const content=node("div");toolbar.append(kinds,layouts);root.append(toolbar,content);
@@ -62,8 +63,22 @@ export function renderSizeBrowser(indexId: string, minimum: bigint, search: stri
     gridButton.setAttribute("aria-pressed",String(grid));listButton.setAttribute("aria-pressed",String(!grid));
     try{localStorage.setItem("roomit-size-layout",grid?"grid":"list");}catch{}
   }
-  function show(kind:EntryKind){
+  function show(kind:EntryKind,trail:string[]=[]){
     cleanup();selectedKind=kind;content.replaceChildren();
+    explanation.textContent=kind==="directory"?copy.hierarchy:copy.fileHint;
+    const parent=trail[trail.length-1]??null;
+    if(parent) {
+      const crumbs=node("nav","","size-crumbs");
+      crumbs.setAttribute("aria-label",copy.browse);
+      choice(copy.roots,crumbs,()=>show("directory"));
+      trail.forEach((path,i)=>{
+        crumbs.append(node("span","›"));
+        const part=choice(pathName(path),crumbs,()=>show("directory",trail.slice(0,i+1)));
+        part.title=path;
+        if(i===trail.length-1)part.setAttribute("aria-current","location");
+      });
+      content.append(crumbs);
+    }
     folders.setAttribute("aria-pressed",String(kind==="directory"));files.setAttribute("aria-pressed",String(kind==="file"));
     const panel = node("section", "", "size-page-panel");
     const heading = node("div", "", "section-header");
@@ -85,7 +100,9 @@ export function renderSizeBrowser(indexId: string, minimum: bigint, search: stri
     const topControls = node("div", "", "size-page-top-controls"); topControls.append(previousTop, nextTop); heading.append(topControls);
     cancel.setAttribute("aria-label", `${name}: cancel loading`);
     retry.hidden = true; controls.append(previous, next, cancel, retry);
-    panel.append(heading, status, progress, list, controls); content.append(panel);
+    const subtotal=node("p","","size-filter-summary");
+    subtotal.hidden=true;
+    panel.append(heading, subtotal, status, progress, list, controls); content.append(panel);
     let disposed = false, currentRequest: string | null = null, total: string | null = null;
     let page: SizePage | null = null, pageNumber = 1;
     let lastAttempt: { cursor: Cursor | null; direction: "next" | "previous"; target: number } = { cursor: null, direction: "next", target: 1 };
@@ -107,14 +124,31 @@ export function renderSizeBrowser(indexId: string, minimum: bigint, search: stri
       retry.hidden = true; cancel.disabled = false; update();
       try {
         const response = await invoke<SizePage>("query_size_entries", { request: {
-          indexId, requestId, kind, minimumBytes: minimum.toString(), query: search,
+          indexId, requestId, kind, parent, minimumBytes: minimum.toString(), query: search,
           cursor, direction, includeTotal: total === null,
         } });
         if (disposed || currentRequest !== requestId) return;
         page = response; pageNumber = target; total = response.total ?? total;
         const maximum=BigInt(response.entries[0]?.logicalBytes??"0");
-        list.replaceChildren(...response.entries.map(entry=>entryCard(entry,lookup(entry.path),maximum)));
-        if (!response.entries.length) list.append(node("div", "No items match this size and search.", "empty-note"));
+        if(response.folderBytes!=null) {
+          subtotal.hidden=!response.entries.length;
+          subtotal.textContent=copy.folderTotal(sizeLabel(response.folderBytes,response.folderComplete));
+          subtotal.title=BigInt(response.folderBytes).toLocaleString("en-US")+" B";
+        }
+        list.replaceChildren(...response.entries.map(entry=>{
+          const card=entryCard(entry,lookup(entry.path),maximum);
+          if(kind==="directory") {
+            const browse=button(copy.browse);
+            browse.onclick=()=>{
+              show("directory",[...trail,entry.path]);
+              toolbar.scrollIntoView({block:"nearest"});
+              content.querySelector<HTMLButtonElement>('[aria-current="location"]')?.focus({preventScroll:true});
+            };
+            card.append(browse);
+          }
+          return card;
+        }));
+        if (!response.entries.length) list.append(node("div",parent?copy.noChildren:"No items match this size and search.", "empty-note"));
         status.className = "sr-only";
         status.textContent = copy.shown(response.entries.length);
         if (cursor) { panel.scrollIntoView({ block: "start" }); heading.tabIndex = -1; heading.focus({ preventScroll: true }); }

@@ -28,15 +28,18 @@ function values(row:HTMLTableRowElement):Cells {
 }
 function extras(cells:Cells,value:import("./workspace-model").ProcessExtras):void {
   const {vramBytes,tcp}=value;
-  cells.vram.textContent=vramBytes==null?copy.unknown:(value.vramPartial?"≥ ":"")+formatMemory(vramBytes);
+  cells.vram.textContent=vramBytes==null?copy.unknown:value.vramPartial?copy.partial(formatMemory(vramBytes)):formatMemory(vramBytes);
   cells.vram.title=copy.vramHint;
-  cells.tcp.textContent=tcp?(value.tcpPartial?"≥ ":"")+copy.count(tcp.connections):copy.unknown;
+  cells.tcp.textContent=tcp?(value.tcpPartial?copy.partial(copy.count(tcp.connections)):copy.count(tcp.connections)):copy.unknown;
   cells.tcp.title=copy.tcpHint;
   if(tcp&&tcp.connections>0){
     const speed=document.createElement("small");
     const rate=(n:number)=>formatMemory(String(Math.round(n)))+"/s";
-    speed.textContent=tcp.receivedPerSecond==null||tcp.sentPerSecond==null?copy.noRates:
-      "↓ "+rate(tcp.receivedPerSecond)+" ↑ "+rate(tcp.sentPerSecond);
+    if(tcp.receivedPerSecond==null||tcp.sentPerSecond==null)speed.textContent=copy.noRates;
+    else {
+      const rates="↓ "+rate(tcp.receivedPerSecond)+" ↑ "+rate(tcp.sentPerSecond);
+      speed.textContent=value.tcpPartial||tcp.measured<tcp.connections?copy.partial(rates):rates;
+    }
     speed.title=copy.coverage(tcp.measured,tcp.connections);
     cells.tcp.append(speed);
   }
@@ -58,18 +61,25 @@ export function createProcessTable(state:ProcessTableState):{element:HTMLElement
   const previous=button("Previous"),next=button("Next"),pageLabel=document.createElement("span");
   previous.setAttribute("aria-label","Previous application groups");next.setAttribute("aria-label","Next application groups");
   const scroll=document.createElement("div");scroll.className="process-scroll";scroll.append(table);
-  pager.append(previous,pageLabel,next);root.append(scroll,empty,pager);
+  const hint=document.createElement("p");hint.className="hint";hint.textContent=copy.processHint;
+  pager.append(previous,pageLabel,next);root.append(scroll,empty,pager,hint);
   const groups=new Map<string,Group>();let latest:Input|undefined,filterKey=state.filterKey||"",sequence=0;
   previous.onclick=()=>{state.page--;paint();};next.onclick=()=>{state.page++;paint();};
   function updateCells(cells:Cells,value:AppGroup|ProcessRow):void {
     const input=latest!;
     extras(cells,input.error?{}:value);
-    cells.cpu.textContent=input.error?"Unavailable":percentText(value.cpuPercent);
-    cells.cpu.title=value.cpuPercent===null?"A complete CPU measurement is not available yet.":"Share of total device CPU capacity";
-    cells.ram.textContent=input.error?"Unavailable":memoryText(value.memoryBytes,input.totalMemory,input.mode);
+    const group="processes" in value?value:null;
+    const size=group?.processes.length??1;
+    const cpuCount=group?.measuredCpu??Number(value.cpuPercent!=null);
+    const ramCount=group?.measuredRam??Number(value.memoryBytes!=null);
+    const measured=(n:number,text:string)=>input.error||!n?copy.unknown:n<size?copy.partial(text):text;
+    cells.cpu.textContent=measured(cpuCount,percentText(value.cpuPercent));
+    cells.cpu.title=copy.processCoverage(cpuCount,size)+copy.cpuHint;
+    cells.ram.textContent=measured(ramCount,memoryText(value.memoryBytes,input.totalMemory,input.mode));
+    cells.ram.title=copy.processCoverage(ramCount,size)+copy.ramHint;
     cells.gpu.textContent=gpuText(input.error?undefined:value.gpu);
     cells.gpu.title=input.error||value.gpu?.reason||"No group GPU measurement is available. Missing values do not mean zero.";
-    const readings = [[cells.cpu,validPercent(value.cpuPercent)],[cells.ram,memoryPercent(value.memoryBytes,input.totalMemory)],[cells.gpu,gpuUsagePercent(value.gpu)]] as const;
+    const readings = [[cells.cpu,validPercent(value.cpuPercent)],[cells.ram,value.memoryBytes===null?null:memoryPercent(value.memoryBytes,input.totalMemory)],[cells.gpu,gpuUsagePercent(value.gpu)]] as const;
     for(const [cell,percent] of readings){
       const high=!input.error&&isHighUsage(percent);
       cell.classList.toggle("high-usage",high);

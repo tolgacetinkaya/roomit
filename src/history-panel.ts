@@ -13,7 +13,7 @@ function el<T extends keyof HTMLElementTagNameMap>(tag:T,text="",css="") {
   return node;
 }
 
-function value(key:Metric,n:number) {
+export function resourceValue(key:Metric,n:number) {
   if(key==="cpu"||key==="gpu") return percentText(n);
   const bytes=String(Math.round(n));
   return key==="ram"?formatMemory(bytes):formatBytes(bytes)+"/s";
@@ -56,8 +56,8 @@ function lane(key:Metric,buckets:Bucket[],summary:Bucket) {
     previous=index;
     const bucket=buckets[index]??summary;
     const stat=bucket[key];
-    average.textContent=stat?value(key,stat.average):"—";
-    peak.textContent=stat?value(key,stat.peak):"—";
+    average.textContent=stat?resourceValue(key,stat.average):"—";
+    peak.textContent=stat?resourceValue(key,stat.peak):"—";
     note.textContent=stat?(stat.partial?copy.partial(stat.count,bucket.samples):""):copy.unavailable;
     label.title=stat?copy.observed(stat.count,bucket.samples):copy.unavailable;
   }

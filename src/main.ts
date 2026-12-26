@@ -7,7 +7,9 @@ import type { GroupedReport, GroupSort } from "./groups";
 import { renderResults } from "./results";
 import {storageCopy} from "./locales/en-storage";
 import {inspectionCopy,workspacePages} from "./locales/en-workspace";
-import { renderStorageMap } from "./storage-map";
+import {slots,reportSlot,selectionSlot,workspaceSlot,type ScanSlot} from "./scan-slots";
+import {scopeCopy} from "./locales/en-scan-slots";
+import "./scan-slots.css";
 import type { ResultView } from "./results";
 import { scanTarget, usedPercent } from "./scan";
 import type { LocalDisk, ScanMode } from "./scan";
@@ -22,7 +24,7 @@ import { disposeSizeBrowser } from "./size-browser";
 import { installExclusions } from "./exclusions";
 import { installLocations } from "./locations";
 import { locationCopy } from "./locales/en-locations";
-import { snapshotTitle, snapshotDate } from "./snapshot";
+import { snapshotTitle, snapshotDate, snapshotDuration } from "./snapshot";
 import { installFreshness } from "./freshness";
 import "./styles.css";
 import "./workspace.css";
@@ -119,6 +121,7 @@ function updateControls(): void {
   archive?.sync();
   worktrees?.sync();
   const busy = scanBusy || Boolean(exclusions?.busy);
+  for(const action of scopeStrip.querySelectorAll("button")) action.disabled=!native||busy||!exclusions?.ready;
   const mode = scanMode();
   folderTarget.hidden = mode !== "folder"; computerTarget.hidden = mode !== "computer";
   diskTarget.hidden = mode !== "disk"; aiTarget.hidden = mode !== "ai";
@@ -254,6 +257,66 @@ element("#clear-size-filter").addEventListener("click", () => {
 const viewButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("#result-tabs button"));
 let lastReport: InspectionReport | null = null;
 let grouped: GroupedReport | null = null;
+const reports=new Map<ScanSlot,{report:InspectionReport;groups:GroupedReport;restored:boolean}>();
+let selectedSlot:ScanSlot="ai";
+let monitoredId:string|null=null;
+const scopeStrip=document.createElement("div");
+scopeStrip.className="scan-slots";
+const scopeOptions=document.createElement("div");
+scopeOptions.className="view-switch";
+scopeOptions.setAttribute("role","group");
+scopeOptions.setAttribute("aria-label",scopeCopy.group);
+const scopeAction=document.createElement("button");
+scopeAction.type="button";
+scopeAction.className="secondary";
+scopeAction.onclick=()=>{
+  if(selectedSlot==="ai")startAiScan();
+  else {
+    for(const radio of modeInputs)radio.checked=radio.value==="folder";
+    diskRequest++;rootsLoading=false;
+    input.value=reports.get("folder")?.report.root??"";
+    openScanSetup();
+    chooseFolder.click();
+  }
+};
+const rescan=element<HTMLButtonElement>("#rescan-snapshot");
+scopeStrip.append(scopeOptions,scopeAction,rescan);
+element("#snapshot-banner").before(scopeStrip);
+for(const slot of slots){
+  const tab=document.createElement("button");
+  tab.type="button";tab.className="secondary";tab.dataset.scope=slot;
+  tab.textContent=scopeCopy[slot];
+  tab.onclick=()=>{
+    selectedSlot=slot;
+    search.value="";viewQueries.clear();
+    lastScanError=false;
+    renderCurrent();
+  };
+  scopeOptions.append(tab);
+}
+function updateScopeStrip(){
+  const inspect=isInspectionView()&&!inArchive()&&(reports.size>0||currentView==="largest"||currentView==="details");
+  const visible=currentView==="ai"||inspect||currentView==="control"&&!!lastReport;
+  scopeStrip.hidden=!visible||settingsExpanded||!!activeScan||restoring;
+  scopeOptions.hidden=currentView==="control";
+  for(const tab of scopeOptions.querySelectorAll("button")){
+    const slot=tab.dataset.scope as ScanSlot;
+    tab.hidden=(slot==="device"||slot==="tool")&&!reports.has(slot);
+    tab.setAttribute("aria-pressed",String(selectedSlot===slot));
+    if(slot==="device")tab.textContent=reports.get(slot)?.report.scope==="computer"?scopeCopy.deviceAll:scopeCopy.singleDisk;
+  }
+  scopeAction.hidden=selectedSlot!=="folder"&&(selectedSlot!=="ai"||!!lastReport);
+  scopeAction.textContent=selectedSlot==="folder"?(lastReport?scopeCopy.change:scopeCopy.select):scopeCopy.start;
+  rescan.hidden=!lastReport;
+  if(currentView==="control")scopeAction.hidden=true;
+}
+function activateReport(){
+  const key=workspaceSlot(currentView,selectedSlot,reports.has("ai"));
+  const value=activeScan?undefined:reports.get(key);
+  lastReport=value?.report??null;
+  grouped=value?.groups??null;
+  restoredReport=value?.restored??false;
+}
 let discovery:ProjectDiscovery={projects:[],warnings:[]};
 let discovering=false;
 let projectError="";
@@ -318,8 +381,12 @@ function renderScanLayout(): void {
   openMap.hidden = currentView !== "control" || !lastReport;
   mcpAccess.hidden = currentView !== "control" || !isTauri();
   element("#quick-ai-scan").textContent = isInspectionView()?inspectionCopy.chooseScope:currentView==="ai"?"Scan all AI tools":"Scan AI data";
-  const alreadyScannedAll=lastReport?.scope==="ai" && !lastReport.aiToolId;
-  element("#quick-ai-scan").hidden = inArchive() || (isInspectionView() && (expanded || running)) || (aiView && (expanded || running || Boolean(lastReport && (currentView==="control" || alreadyScannedAll))));
+
+  element("#quick-ai-scan").hidden = inArchive() || currentView==="ai" || expanded || running || (aiView && !!lastReport);
+  updateScopeStrip();
+  element("#snapshot-banner").hidden=expanded||running||inArchive()||!lastReport||["tools","activity"].includes(currentView)
+    || (["ai","details","control"].includes(currentView)&&!lastReport?.persistenceError);
+  element("#main").classList.toggle("choosing-scope",expanded);
   scanPanel.hidden = !expanded && !running && !lastScanError;
   form.hidden = !expanded || running;
   scanPanel.classList.toggle("scan-running", running);
@@ -332,15 +399,21 @@ function renderScanLayout(): void {
   element("#scan-caption").textContent = scanMode() === "ai" ? `${aiScopeLabel()} · ${locationCopy.caption}`
     : scanMode() === "computer" ? "All connected local disks" : scanMode() === "disk" ? `One disk · ${pathName(diskSelect.value) || "Select disk"}` : pathName(input.value) || "Select a folder to inspect, including its subfolders.";
   element("#scan-elapsed").hidden = !running;
-  element(".report-panel").hidden = ["control", "tools", "activity"].includes(currentView) || (currentView !== "largest" && !lastReport && (running || expanded));
+  element(".report-panel").hidden = ["control", "tools", "activity"].includes(currentView) || expanded || running;
 }
 function navigate(view: ResultView, tool?: string): void {
   const changed = view !== currentView;
   const main=element("#main");
   const fromContent=main.contains(document.activeElement);
   if(changed){
+    if(!activeScan&&!lastScanError)settingsExpanded=false;
     viewQueries.set(currentView,search.value);
     search.value=viewQueries.get(view)??"";
+  }
+  if(view==="ai" && changed && !activeScan){
+    if(currentView==="control"||currentView==="tools"){
+      selectedSlot=lastReport?.aiToolId && (tool || !reports.has("ai"))?"tool":"ai";
+    }else if(!tool)selectedSlot="ai";
   }
   navigationRevision++; currentView = view;
   if(changed&&(view==="projects"||view==="largest"))void refreshProjects();
@@ -354,15 +427,21 @@ function navigate(view: ResultView, tool?: string): void {
 function renderCurrent(tool?: string): void {
   clearTimeout(searchTimer);
   disposeSizeBrowser();
+  activateReport();
   renderScanLayout();
   workspace.show(currentView, lastReport, grouped);
-  element("#snapshot-banner").hidden = inArchive() || !lastReport || ["tools", "activity"].includes(currentView);
-  freshness.set(lastReport?.sizeIndexId || null);
+  const historic=lastReport?.sizeIndexId!==monitoredId;
+  freshness.set(historic?null:monitoredId, historic||currentView==="largest"||currentView==="details"||currentView==="ai");
   if (lastReport) {
     element("#rescan-snapshot").textContent=lastReport.scope==="ai"?(lastReport.aiToolId?"Rescan "+(aiCatalog.find(t=>t.id===lastReport!.aiToolId)?.name??lastReport.aiToolId):"Rescan all AI tools"):"Rescan this scope";
-    element("#snapshot-title").textContent = snapshotTitle(lastReport, restoredReport);
+    const label=lastReport.scope==="computer"?scopeCopy.deviceAll:pathName(lastReport.root);
+    element("#snapshot-title").textContent = currentView==="largest"
+      ? [label,snapshotDate(lastReport.scannedAtMs),snapshotDuration(lastReport.scanDurationMs)||scopeCopy.missing].join(" · ")
+      : ["ai","control","details"].includes(currentView)?scopeCopy.details:snapshotTitle(lastReport, restoredReport);
     element("#snapshot-date").textContent = snapshotDate(lastReport.scannedAtMs);
-    element("#snapshot-offline").hidden = !restoredReport;
+    element("#snapshot-offline").hidden = !restoredReport&&!historic;
+    element("#snapshot-offline").textContent = scopeCopy.saved;
+    element("#snapshot-freshness").hidden=historic;
     element("#snapshot-save-error").hidden = !lastReport.persistenceError;
     element("#snapshot-save-status").hidden = !lastReport.persistenceError;
     element("#snapshot-save-status").textContent = lastReport.persistenceError ? storageCopy.saveFailed : "";
@@ -397,7 +476,7 @@ function renderCurrent(tool?: string): void {
     g.owner.kind==="project" ? [pathKey(g.owner.project)] : []) ?? [];
   const projectCount=new Set([...discovery.projects.map(p=>pathKey(p.path)),...(grouped?.projects??[]).map(p=>pathKey(p.location)),...sessionProjects]).size;
   element("#project-count").textContent = grouped||projectCount ? formatCount(projectCount) : "—";
-  element("#ai-count").textContent = grouped ? formatCount(grouped.ai.length) : "—";
+  element("#ai-count").textContent = reports.has("ai") ? formatCount(reports.get("ai")!.groups.ai.length) : "—";
   if(showArchive){
     results.replaceChildren();caption.textContent=archiveCopy.intro;return;
   }
@@ -409,9 +488,15 @@ function renderCurrent(tool?: string): void {
     caption.textContent = "";
   } else if(currentView==="projects"){
     results.replaceChildren();caption.textContent="";
-  } else if(currentView==="ai") {
-    results.replaceChildren(renderStorageMap(null));
-    caption.textContent="Scan AI data to measure tools and folders.";
+  } else if(currentView==="ai" || selectedSlot==="folder") {
+    const empty=document.createElement("div");
+    empty.className="scope-empty panel";
+    empty.append(icon(selectedSlot==="folder"?"folder":"ai"));
+    const text=document.createElement("p");
+    text.textContent=restoring?scopeCopy.loading:selectedSlot==="folder"?scopeCopy.folderHint:scopeCopy.empty;
+    empty.append(text);
+    results.replaceChildren(empty);
+    caption.textContent="";
   } else {
     const empty = document.createElement("div"); empty.className = "empty-state";
     const intro = document.createElement("div"); intro.className = "empty-intro";
@@ -481,7 +566,7 @@ setInterval(() => {
 function clearReport(): void {
   lastReport = null; grouped = null; viewQueries.clear(); search.value = ""; renderCurrent();
 }
-function showReport(report: InspectionReport, restored = false): void {
+function rememberReport(report: InspectionReport, restored = false): void {
   report = {...report,
     root: report.scope === "ai" && report.root === "Bilinen AI veri konumları" ? "Known AI data locations" : report.scope === "computer" && report.root === "Bütün bilgisayar" ? "Whole computer" : report.root,
     findings: report.findings.map(item => ({...item, reason: reportMessage(item.reason), tool: reportMessage(item.tool)})),
@@ -489,34 +574,42 @@ function showReport(report: InspectionReport, restored = false): void {
     roots: report.roots.map(root => ({...root, error: root.error ? reportMessage(root.error) : null})),
     persistenceError: report.persistenceError ? reportMessage(report.persistenceError) : report.persistenceError,
   };
-  restoredReport = restored;
-  settingsExpanded = false;
-  lastReport = report; grouped = groupReport(report); renderCurrent();
+  reports.set(reportSlot(report),{report,groups:groupReport(report),restored});
 }
 async function loadLastScan(): Promise<void> {
   if (!isTauri() || activeScan || pickingFolder) return;
   restoring = true; updateControls();
   const requestedAt = navigationRevision;
+  let failed=false;
   try {
-    const report = await invoke<InspectionReport | null>("load_last_scan");
-    element("#restore-state").hidden = true;
-    if (report) {
-      const mode = report.scope === "recursive" ? "folder" : report.scope;
-      restoreAiScope(report);
-      for (const radio of modeInputs) radio.checked = radio.value === mode;
-      if (mode === "folder") input.value = report.root;
-      if (mode === "ai" && requestedAt === navigationRevision && currentView !== "control") currentView = "ai";
-      showReport(report, true);
-      status.className = ""; status.textContent = "Last saved scan restored. No rescan was performed.";
-      if (mode === "disk" || mode === "computer") {
-        await loadComputerRoots();
-        if (mode === "disk") { diskSelect.value = disks.some(disk => disk.path === report.root) ? report.root : ""; renderDisks(); }
+    const latest=await invoke<InspectionReport|null>("load_last_scan");
+    if(latest){
+      monitoredId=latest.sizeIndexId;
+      rememberReport(latest,true);
+      if(requestedAt===navigationRevision){
+        selectedSlot=reportSlot(latest);
+        const mode=latest.scope==="recursive"?"folder":latest.scope;
+        restoreAiScope(latest);
+        for(const radio of modeInputs)radio.checked=radio.value===mode;
+        if(mode==="folder")input.value=latest.root;
+        if(mode==="disk"||mode==="computer"){
+          await loadComputerRoots();
+          if(mode==="disk"){diskSelect.value=disks.some(disk=>disk.path===latest.root)?latest.root:"";renderDisks();}
+        }
       }
     }
-  } catch (error) {
-    element("#restore-state").hidden = false;
-    element("#restore-message").textContent = `Could not open saved results. The saved files were preserved. Start a new scan or try opening them again. ${String(error)}`;
-  } finally { restoring = false; updateControls(); }
+  } catch {failed=true;}
+  // Keep each immutable report paired with its own native size index.
+  for(const slot of slots){
+    if(reports.has(slot))continue;
+    try{
+      const report=await invoke<InspectionReport|null>("load_last_scan",{slot});
+      if(report&&reportSlot(report)===slot)rememberReport(report,true);
+    }catch{failed=true;}
+  }
+  element("#restore-state").hidden=!failed;
+  if(failed)element("#restore-message").textContent=scopeCopy.unavailable;
+  restoring=false;renderCurrent();updateControls();
 }
 element("#retry-last-scan").addEventListener("click", () => void loadLastScan());
 element("#rescan-snapshot").addEventListener("click", async () => {
@@ -592,7 +685,7 @@ form.addEventListener("submit", async (event) => {
   if (!selection || !isTauri() || editorBusy || archive?.busy() || activeScan || pickingFolder || restoring || preparingRescan || updates.busy() || !exclusions?.ready) return;
   const { root, mode, aiToolId } = selection;
   const scanId = crypto.randomUUID();
-  const previousReport = lastReport; const previouslyRestored = restoredReport;
+  selectedSlot=selectionSlot(mode,aiToolId);
   activeScan = scanId; cancelRequested = false; lastScanError = false; scanStartedAt = performance.now();
   element("#scan-elapsed").textContent = "00:00";
   updateControls();
@@ -618,19 +711,23 @@ form.addEventListener("submit", async (event) => {
   };
   try {
     const report = await invoke<InspectionReport>("inspect_workspace", { root, mode, aiToolId: aiToolId || null, scanId, onProgress });
-    showReport(report);
+    rememberReport(report);
+    selectedSlot=reportSlot(report);
+    monitoredId=report.sizeIndexId;
+    settingsExpanded=false;
+    if(currentView==="activity" || (currentView==="control" && selectedSlot!=="ai")
+      || (currentView==="tools" && selectedSlot!=="tool"))currentView="ai";
     element("#restore-state").hidden = true;
     status.textContent = scanSummary(report);
     status.className = report.totalSizeComplete && report.status === "completed" ? "" : "warning";
   } catch (error: unknown) {
-    if (previousReport) showReport(previousReport, previouslyRestored);
-    else settingsExpanded = true;
+    settingsExpanded=true;
     lastScanError = true;
     status.className = "warning";
     status.textContent = `Scan could not be completed: ${String(error)}`;
   } finally {
     activeScan = null;
-    workspace.show(currentView, lastReport, grouped);
+    renderCurrent();
     results.setAttribute("aria-busy", "false");
     progressBar.hidden = true; cancelButton.hidden = true;
     currentPath.textContent = "";

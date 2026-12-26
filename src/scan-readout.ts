@@ -2,6 +2,7 @@ import type {GroupedReport} from "./groups";
 import type {InspectionReport} from "./report";
 import {storageCopy as copy} from "./locales/en-storage.ts";
 import {pathName} from "./groups.ts";
+import {scanState} from "./scan-notes.ts";
 
 interface Share {label:string; bytes:bigint; complete:boolean}
 function largest(rows:Share[], restLabel:string):Share[] {
@@ -18,7 +19,7 @@ export function scanReadout(report:InspectionReport, groups:GroupedReport, singl
     : report.scope==="computer" ? copy.computer
     : (report.scope==="disk" ? copy.disk : copy.folder)+" · "+pathName(report.root);
   const total=scoped?BigInt(report.stats.totalLogicalBytes):tools.reduce((sum,g)=>sum+BigInt(g.logicalBytes),0n);
-  const finished=report.totalSizeComplete && report.status==="completed";
+  const finished=scanState(report)==="completed";
   const complete=finished && (scoped || (!report.resultsTruncated && tools.every(g=>g.sizeComplete)));
   const roots=report.roots??[];
   const measuredRoots=roots.filter(r=>["completed","cancelled","limited"].includes(r.status));

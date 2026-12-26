@@ -37,10 +37,37 @@ test('tool groups include helpers; separate executable identities never merge by
 });
 test('missing CPU or GPU values are not replaced with zero or summed process peaks',()=>{
   const rows=[row(1,'a',{cpuPercent:null,gpu:gpu(60)}),row(2,'a',{gpu:gpu(50)})];
-  const unknown=groupProcesses(rows,new Map())[0];assert.equal(unknown.cpuPercent,null);assert.equal(unknown.gpu,undefined);
+  const unknown=groupProcesses(rows,new Map())[0];assert.equal(unknown.cpuPercent,2);assert.equal(unknown.measuredCpu,1);assert.equal(unknown.gpu,undefined);
   const measured=groupProcesses(rows,new Map([['a',gpu(60,'partial')]]))[0];
   assert.equal(measured.gpu.percent,60);assert.equal(measured.gpu.status,'partial');
   assert.equal(groupProcesses([row(1,'a',{cpuPercent:0,gpu:gpu(0)})],new Map())[0].gpu.percent,0);
+});
+test('Rider counts each PID once including the backend and keeps missing coverage explicit',()=>{
+  const launcher=row(53508,"rider",{name:"rider64.exe",memoryBytes:"500",cpuPercent:4});
+  const backend=row(53376,"rider",{name:"Rider.BackendHost.exe",memoryBytes:"700",cpuPercent:8});
+  const missing=row(410,"rider",{name:"fsnotifier.exe",memoryBytes:null,cpuPercent:null});
+  const groups=groupProcesses([launcher,backend,missing,backend,{...launcher,appId:"other"}],new Map());
+  assert.equal(groups.length,1);
+  const [group]=groups;
+  assert.deepEqual(group.processes.map(row=>row.pid),[53508,53376,410]);
+  assert.equal(group.cpuPercent,12);
+  assert.equal(group.memoryBytes,"1200");
+  assert.equal(group.measuredCpu,2);
+  assert.equal(group.measuredRam,2);
+  const [absent]=groupProcesses([missing],new Map());
+  assert.equal(absent.cpuPercent,null);
+  assert.equal(absent.memoryBytes,null);
+  assert.equal(absent.measuredRam,0);
+});
+test('editor and desktop fixture counts include only measured group members',()=>{
+  const rows=[];
+  for(const [name,count] of [["VS Code",9],["Postman",5],["PyCharm",2]]) {
+    for(let i=0;i<count;i++)rows.push(row(rows.length+1,name,{appName:name}));
+  }
+  rows.push(row(100,"Setup",{appName:"VS Code Setup"}));
+  const groups=groupProcesses(rows,new Map());
+  assert.deepEqual(groups.map(g=>g.processes.length),[9,5,2,1]);
+  assert.deepEqual(groups.map(g=>g.memoryBytes),["900","500","200","100"]);
 });
 test('search and AI filters select whole groups without reducing totals',()=>{
   const groups=groupProcesses([row(1,'chrome'),row(2,'chrome'),row(3,'tool:codex',{toolId:'codex',appName:'Codex'})],new Map());

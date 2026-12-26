@@ -2,7 +2,8 @@ import type {ProcessRow,GpuReading,ProcessSort,ProcessExtras} from "./workspace-
 
 export interface AppGroup extends ProcessExtras {
   id:string;name:string;toolId:string|null;processes:ProcessRow[];
-  cpuPercent:number|null;memoryBytes:string;gpu?:GpuReading;
+  cpuPercent:number|null;memoryBytes:string|null;gpu?:GpuReading;
+  measuredCpu:number;measuredRam:number;
 }
 export type ProcessScope="workspace"|"ai"|"all";
 export function processScope(value:unknown):ProcessScope {return value==="ai"||value==="all"?value:"workspace";}
@@ -10,19 +11,22 @@ export const GROUP_PAGE_SIZE=50;
 export const MEMBER_PAGE_SIZE=50;
 export const processGroupId=(row:ProcessRow):string=>row.appId|| (row.toolId?`tool:${row.toolId}`:`process:${row.pid}`);
 const gpuValue=(gpu?:GpuReading):number=>gpu&&(gpu.status==="measured"||gpu.status==="partial")&&gpu.percent!==null&&Number.isFinite(gpu.percent)&&gpu.percent>=0&&gpu.percent<=100?gpu.percent:-1;
-function order(a:{cpuPercent:number|null;memoryBytes:string;gpu?:GpuReading}&ProcessExtras,b:typeof a,sort:ProcessSort):number {
+function order(a:{cpuPercent:number|null;memoryBytes:string|null;gpu?:GpuReading}&ProcessExtras,b:typeof a,sort:ProcessSort):number {
   if(sort==="vram")return Number(b.vramBytes??-1)-Number(a.vramBytes??-1);
   if(sort==="tcp")return (b.tcp?.connections??-1)-(a.tcp?.connections??-1);
   if(sort==="cpu")return (b.cpuPercent??-1)-(a.cpuPercent??-1);
   if(sort==="gpu")return gpuValue(b.gpu)-gpuValue(a.gpu);
-  return BigInt(a.memoryBytes)>BigInt(b.memoryBytes)?-1:BigInt(a.memoryBytes)<BigInt(b.memoryBytes)?1:0;
+  return BigInt(a.memoryBytes??-1)>BigInt(b.memoryBytes??-1)?-1:BigInt(a.memoryBytes??-1)<BigInt(b.memoryBytes??-1)?1:0;
 }
 export function groupProcesses(rows:readonly ProcessRow[],readings:ReadonlyMap<string,GpuReading>,names:ReadonlyMap<string,string>=new Map()):AppGroup[] {
   const groups=new Map<string,AppGroup>();
+  const seen=new Set<number>();
   for(const row of rows){
+    if(!Number.isSafeInteger(row.pid)||row.pid<=0||seen.has(row.pid))continue;
+    seen.add(row.pid);
     const id=processGroupId(row);
     let group=groups.get(id);
-    if(!group){group={id,name:row.toolId?names.get(row.toolId)||row.appName||row.name:row.appName||row.name,toolId:row.toolId,processes:[],cpuPercent:0,memoryBytes:"0"};groups.set(id,group);}
+    if(!group){group={id,name:row.toolId?names.get(row.toolId)||row.appName||row.name:row.appName||row.name,toolId:row.toolId,processes:[],cpuPercent:null,memoryBytes:null,measuredCpu:0,measuredRam:0};groups.set(id,group);}
     group.processes.push(row);
     if(row.vramBytes!=null)group.vramBytes=(BigInt(group.vramBytes??0)+BigInt(row.vramBytes)).toString();
     else group.vramPartial=true;
@@ -34,8 +38,14 @@ export function groupProcesses(rows:readonly ProcessRow[],readings:ReadonlyMap<s
         if(row.tcp[key]!=null)target[key]=(target[key]??0)+row.tcp[key];
       }
     }else group.tcpPartial=true;
-    group.memoryBytes=(BigInt(group.memoryBytes)+BigInt(row.memoryBytes)).toString();
-    group.cpuPercent=group.cpuPercent===null||row.cpuPercent===null||!Number.isFinite(row.cpuPercent)?null:Math.min(100,group.cpuPercent+row.cpuPercent);
+    if(row.memoryBytes!=null&&/^\d+$/.test(row.memoryBytes)) {
+      group.memoryBytes=(BigInt(group.memoryBytes??0)+BigInt(row.memoryBytes)).toString();
+      group.measuredRam++;
+    }
+    if(row.cpuPercent!=null&&Number.isFinite(row.cpuPercent)&&row.cpuPercent>=0) {
+      group.cpuPercent=Math.min(100,(group.cpuPercent??0)+row.cpuPercent);
+      group.measuredCpu++;
+    }
   }
   for(const group of groups.values()){
     // GPU percentages cannot be added: process peaks may be on different

@@ -4,8 +4,8 @@ This experimental build targets Apple Silicon (M1 and newer, including M4),
 macOS 13 or later. Intel Macs are not included. No developer tools or Rosetta
 are needed to run it.
 
-1. Download `Roomit-VERSION-macos-arm64.dmg` from the Mac test release.
-2. Open the DMG and drag **Roomit** to **Applications**.
+1. Unzip the **Roomit-macos-arm64-test** artifact and open the versioned DMG, or use the DMG directly if supplied separately.
+2. In the disk image, drag **Roomit** to **Applications**.
 3. Eject the disk image and open **Applications → Roomit**.
 
 The test app has an ad-hoc code signature, not an Apple Developer ID signature
@@ -42,7 +42,16 @@ published to the Mac feed; a Git push or Windows-only release is not an update.
   Enable only the separate budget permission on a disposable profile and
   verify that MCP cannot read full resource data. Revoke and retry.
 - One AI app's data scan, folder sizes, exclusions, progress and cancellation.
-- Show in Finder, saved results after restart, and the stale-results notice.
+- In **AI storage map**, scan **AI locations** first. Next, scan a separate
+  **Selected folder**. Switch back and forth after restarting Roomit and check
+  that scope, start time, duration and sizes belong to the correct scan.
+  Expand any partial result to inspect skipped links or read errors.
+- Check **Show in folder** in Finder. In **Large items** and **Scan details**,
+  look for the last scan time even if files changed after the scan.
+- In **Live resources**, check **Limits** with a signed-in Codex CLI. Missing
+  or expired measurements should be identified.
+- If Android SDK Command-line Tools and a JDK are installed, preview an idle
+  test AVD and cancel. Do not confirm deletion. Apple simulators are read-only.
 - Minimize the main window, then choose **Roomit → Check for Updates…** next
   to the Apple menu. The window should return and show either the installed
   version or an available update with **Review update…**.

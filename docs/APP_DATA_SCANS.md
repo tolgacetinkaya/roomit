@@ -1,4 +1,10 @@
-# Per-application AI data scans
+# AI storage scan scopes
+
+Open **AI storage map → AI locations → Scan AI locations** to measure known local AI folders without choosing a directory. This is a manual scan. Linked storage locations configured for tools also count. **Selected folder → Choose folder** is a separate, recursive scan. Selecting a new location leaves the previous report hidden until you run the scan or close setup.
+
+The latest all-tools, selected-folder, single-app and drive (disk or whole computer) snapshots have independent local indexes. Switching tabs does not start a scan. The last snapshot from an older version is retained in its original scope. Totals from separate scans can overlap and should never be added. Links and reparse points are skipped to avoid loops. Scan a target directory directly to inspect it. Hard links are counted once per AI or selected-folder scan.
+
+## Per-application AI data scans
 
 In **Your AI tools**, choose **Scan app data** on a tool card to scan only that
 tool's detected and linked folders. Alternatively, open **New scan**, select the AI
@@ -8,9 +14,7 @@ combined scan. Choosing a dropdown option alone does not start a scan.
 The card shows the measured total after completion; **View scanned data** opens
 the AI storage map. The scan header and saved-results banner identify the scope.
 The application selection is saved with the latest report and reused by Rescan,
-including after restarting Roomit. As with other scan types, each successful or
-cancelled scan replaces the single latest saved report. A failed scan preserves
-the previous report. Partial results are explicitly labeled.
+including after restarting Roomit. Each successful or cancelled scan updates only its own scope. A failed scan preserves the previous report. Partial results are explicitly labeled.
 
 ### Custom storage locations
 

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 
 pub(crate) mod agents;
+pub(crate) mod cost;
 pub(crate) mod family;
 mod history;
 mod index;

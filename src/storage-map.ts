@@ -1,5 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {InspectionReport} from "./report";
+import {scanSnapshot} from "./scan-snapshot";
+import {coverageCopy} from "./locales/en-coverage";
 import {scanReadout} from "./scan-readout";
 import {toolId} from "./tool-logos";
 import {snapshotDate,snapshotDuration} from "./snapshot";
@@ -16,7 +18,7 @@ import "./kesit-storage.css";
 const seriesColor = (series: number) => `var(--storage-series-${series})`;
 export function storageSummary(groups:GroupedReport|null, report:InspectionReport|null, open?:(tool?: string)=>void, compact=false):HTMLElement {
   const panel=document.createElement("section");panel.className="panel storage-summary scan-readout";
-  if(!open){
+  if(!open && !compact){
     const header=document.createElement("div");header.className="panel-heading";
     const title=document.createElement("h2");title.textContent=copy.heading;header.append(title);
     panel.append(header);
@@ -25,33 +27,38 @@ export function storageSummary(groups:GroupedReport|null, report:InspectionRepor
     const note=document.createElement("p");note.className="hint";note.textContent=copy.unmeasured+" · "+copy.start;panel.append(note);return panel;
   }
   const model=scanReadout(report,groups,groups.ai.length===1?toolId(groups.ai[0].title):undefined);
-  const scope=document.createElement("p");scope.className="readout-scope";
-  scope.textContent=[copy.scan+" · "+model.scope,snapshotDate(report.scannedAtMs),snapshotDuration(report.scanDurationMs)].filter(Boolean).join("  ·  ");
-  const size=document.createElement("strong");size.className="storage-total";
-  if(model.missing || !model.complete) {
-    size.textContent=model.missing??sizeLabel(String(model.total),false);
-    size.classList.add("qualified-total");
-  } else {
-    const [amount,unit]=formatBytes(String(model.total)).split(" ");
-    const suffix=document.createElement("small");suffix.textContent=unit;
-    size.append(amount," ",suffix);
-  }
-  const counts=document.createElement("span");counts.className="hint";
-  counts.textContent=formatCount(model.files)+" "+(model.files===1?copy.oneFile:copy.files);
-  if(!(report.scope==="ai" && report.aiToolId))counts.textContent+=" · "+formatCount(model.toolCount)+" "+(model.toolCount===1?copy.tool:copy.tools);
   const hero=document.createElement("div");hero.className="storage-hero";
-  const headline=document.createElement("div");headline.className="readout-total";headline.append(size,counts);hero.append(headline);panel.append(scope,hero);
-  if(!compact && model.largestTool && !model.missing){
-    const leader=document.createElement("p");leader.className="readout-leader";
-    const name=document.createElement("strong");name.textContent=model.largestTool.title;
-    const value=document.createElement("span");value.textContent=sizeLabel(model.largestTool.logicalBytes,model.largestTool.sizeComplete);
-    leader.append(copy.largestTool+" · ",name," · ",value);
-    headline.append(leader);
-  }
-  if(compact && model.rows.length && model.label!==copy.byType)return panel;
-  if(!model.rows.length){
-    if(!model.missing && !model.total && model.complete){const note=document.createElement("p");note.className="hint";note.textContent=report.aiToolId?copy.emptySize:copy.empty;panel.append(note);}
-    return panel;
+  if(compact){
+    panel.append(scanSnapshot(report,model,"ai"));
+    if(!model.rows.length || model.label!==copy.byType)return panel;
+    panel.append(hero);
+  }else{
+    const scope=document.createElement("p");scope.className="readout-scope";
+    scope.textContent=[copy.scan+" · "+model.scope,snapshotDate(report.scannedAtMs),snapshotDuration(report.scanDurationMs)].filter(Boolean).join("  ·  ");
+    const size=document.createElement("strong");size.className="storage-total";
+    if(model.missing || !model.complete) {
+      size.textContent=model.missing??sizeLabel(String(model.total),false);
+      size.classList.add("qualified-total");
+    } else {
+      const [amount,unit]=formatBytes(String(model.total)).split(" ");
+      const suffix=document.createElement("small");suffix.textContent=unit;
+      size.append(amount," ",suffix);
+    }
+    const counts=document.createElement("span");counts.className="hint";
+    counts.textContent=formatCount(model.files)+" "+(model.files===1?copy.oneFile:copy.files);
+    if(!(report.scope==="ai" && report.aiToolId))counts.textContent+=" · "+formatCount(model.toolCount)+" "+(model.toolCount===1?copy.tool:copy.tools);
+    const headline=document.createElement("div");headline.className="readout-total";headline.append(size,counts);hero.append(headline);panel.append(scope,hero);
+    if(model.largestTool && !model.missing){
+      const leader=document.createElement("p");leader.className="readout-leader";
+      const name=document.createElement("strong");name.textContent=model.largestTool.title;
+      const value=document.createElement("span");value.textContent=sizeLabel(model.largestTool.logicalBytes,model.largestTool.sizeComplete);
+      leader.append(copy.largestTool+" · ",name," · ",value);
+      headline.append(leader);
+    }
+    if(!model.rows.length){
+      if(!model.missing && !model.total && model.complete){const note=document.createElement("p");note.className="hint";note.textContent=report.aiToolId?copy.emptySize:copy.empty;panel.append(note);}
+      return panel;
+    }
   }
   const plot=document.createElement("div");plot.className="storage-plot";
   const label=document.createElement("h3");label.className="readout-label";label.textContent=model.label;
@@ -99,7 +106,9 @@ export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLEl
   const detail = locations;
   detail.id = "map-locations";
   detail.setAttribute("aria-labelledby", "map-location-heading");
-  const nodes = aiMapTree({ai: tools}).children ?? [];
+  const tree = aiMapTree({ai:tools});
+  const nodes = tree.children ?? [];
+  const displayed = BigInt(tree.bytes);
   hint.textContent = copy.mapHint;
   const body = document.createElement("div");
   body.className = "map-body";
@@ -144,7 +153,7 @@ export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLEl
         revision++;
         stack.pop();
         drawLocations();
-        Array.from(detail.querySelectorAll<HTMLButtonElement>(".map-folder")).find(button => button.title === current.path)?.focus();
+        Array.from(detail.querySelectorAll<HTMLButtonElement>(".map-folder")).find(button => button.dataset.location === current.path)?.focus();
       };
       header.append(back);
     }
@@ -158,10 +167,11 @@ export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLEl
       row.className = "map-location";
       const name = document.createElement(child.directory && indexId && isTauri() ? "button" : "span");
       name.textContent = child.name;
-      name.title = child.path ?? child.name;
+      name.title = child.name;
       if (name instanceof HTMLButtonElement) {
         name.type = "button";
         name.className = "text-button map-folder";
+        if(child.path)name.dataset.location=child.path;
         name.onclick = async () => {
           const request = ++revision;
           if (!child.children) {
@@ -186,6 +196,15 @@ export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLEl
       if (child.path) {
         row.dataset.revealOwner = "";
         row.append(revealActions([child.path]));
+        const path=document.createElement("details");
+        path.className="map-path";
+        const label=document.createElement("summary");
+        label.textContent=coverageCopy.path;
+        const full=document.createElement("p");
+        full.className="report-path";
+        full.textContent=child.path;
+        path.append(label,full);
+        row.append(path);
       }
       detail.append(row);
     }
@@ -216,7 +235,16 @@ export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLEl
     label.textContent = node.name;
     const size = document.createElement("strong");
     size.textContent = sizeLabel(node.bytes, node.complete);
-    row.append(swatch, label, size);
+    row.append(swatch,label);
+    if(displayed>0n){
+      const part=BigInt(node.bytes);
+      const percent=Number((part*1000n+displayed/2n)/displayed)/10;
+      const share=document.createElement("small");
+      share.textContent=part>0n && !percent?"<0.1%":percent+"%";
+      share.title=coverageCopy.measuredOnly;
+      row.append(share);
+    }
+    row.append(size);
     legend.append(row);
     row.dataset.tool = node.id;
     row.setAttribute("aria-controls", detail.id);

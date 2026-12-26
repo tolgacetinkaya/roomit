@@ -8,6 +8,8 @@ export interface DeviceUsage {
 }
 export interface VirtualDevice {
   id:string;
+  avdId?:string|null;
+  descriptor?:string|null;
   platform:"Android"|"Apple";
   name:string;
   runtime:string;
@@ -18,6 +20,7 @@ export interface VirtualDevice {
 }
 export interface DeviceInventory {
   devices:VirtualDevice[];
+  locations?:{path:string;status:"ready"|"duplicate"|"empty"|"unsafe"|"excluded"|"unavailable"}[];
   images:{name:string;path:string|null;disk:DeviceUsage|null}[];
   duplicates:number;
   skipped:number;
@@ -30,7 +33,7 @@ export interface DeviceSample {
 
 interface Reading {
   cpu:number|null;
-  memory:string;
+  memory:string|null;
   gpu:GpuReading;
   count:number;
 }
@@ -51,10 +54,18 @@ export function matchDevices(devices:VirtualDevice[], sample:DeviceSample|null) 
     if(!members.length||members.some(p=>!p)){unmatched++;continue;}
     const cpu=members.some(p=>p?.cpuPercent==null)?null:
       Math.min(100,members.reduce((sum,p)=>sum+(p?.cpuPercent??0),0));
-    const memory=members.reduce((sum,p)=>sum+BigInt(p!.memoryBytes),0n).toString();
+    const memory=members.some(p=>p?.memoryBytes==null)?null:
+      members.reduce((sum,p)=>sum+BigInt(p!.memoryBytes!),0n).toString();
     readings.set(id,{cpu,memory,gpu,count:members.length});
   }
   return {readings,unmatched,ambiguous};
+}
+
+export function savedAvdLocations(value:string|null):string[] {
+  if(!value)return [];
+  const paths:unknown=JSON.parse(value);
+  if(!Array.isArray(paths)||paths.some(p=>typeof p!=="string"||!p.trim()))throw new TypeError();
+  return [...new Set<string>(paths)];
 }
 
 // A missing location may still occupy space. Preserve the measured lower bound.

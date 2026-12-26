@@ -23,6 +23,10 @@ import {installBudgets, type BudgetRow} from "./budget-panel";
 import {installAgentInsights} from "./agent-insights";
 import {historyPanel} from "./history-panel";
 import {historyCopy} from "./locales/en-history";
+import {usagePanel} from "./usage-panel";
+import {usageCopy} from "./locales/en-usage";
+import {limitsPanel} from "./limits-panel";
+import {limitsCopy} from "./locales/en-limits";
 import {macTelemetry,telemetryCopy} from "./locales/en-telemetry";
 import "./resources.css";
 import { revealActions } from "./reveal";
@@ -95,14 +99,21 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   const editors=idePanel(scanBlocked,setEditorBusy);
   const devices=devicePanel(scanBlocked,setEditorBusy);
   const trends=historyPanel(toolNames);
-  let resourceView:"apps"|"docker"|"editors"|"devices"|"history"="apps";
+  const usage=usagePanel(toolNames);
+  const limits=limitsPanel(container);
+  let resourceView:"apps"|"docker"|"editors"|"devices"|"history"|"usage"|"limits"="apps";
   const showingDevices=()=>current==="activity"&&resourceView==="devices";
   const showingDocker=()=>current==="activity"&&resourceView==="docker";
   const syncDocker=()=>docker.update(showingDocker()&&!document.hidden,paused);
   const visible=()=>["control","tools","activity"].includes(current)&&!document.hidden&&!showingDocker();
   const alerts=installAlerts(()=>{redrawCharts();void poll();});
   const budgets=installBudgets();
-  const agents=installAgentInsights();
+  const agents=installAgentInsights(()=>{
+    resourceView="limits";
+    render();
+    limits.element.scrollIntoView({block:"nearest"});
+    limits.read.focus();
+  });
   const shouldSample=()=>!paused&&!document.hidden&&(visible()||alerts.needsResources);
   async function discover():Promise<void>{
     if(inventoryBusy)return;inventoryBusy=true;inventoryError="";renderTools();
@@ -112,7 +123,9 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   async function poll():Promise<void>{
     clearTimeout(timer);if(!shouldSample()||monitorBusy||!isTauri())return;monitorBusy=true;
     const generation = samplingGeneration;
-    try{const next=await invoke<Snapshot & DeviceSample & {budgets?:BudgetRow[]}>("resource_snapshot",{includeDevices:showingDevices()});if(!shouldSample()||generation!==samplingGeneration)return;snapshot=next;monitorError="";
+    try{const next=await invoke<Snapshot & DeviceSample & {budgets?:BudgetRow[]}>("resource_snapshot",{
+        includeDevices:showingDevices(),previousSampleMs:pendingBreak?null:snapshot?.sampledAtMs??null
+      });if(!shouldSample()||generation!==samplingGeneration)return;snapshot=next;monitorError="";
       budgets.sample(next.budgets,next.sampledAtMs);
       agents.sample(next);
       const ram=memoryBreakdown(snapshot.memoryTotal,snapshot.memoryUsed,snapshot.memoryAvailable),gpu=snapshot.gpuAi;
@@ -122,6 +135,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
         const point={at,cpu:validPercent(snapshot.cpuPercent),ram:ram?.usedPercent??null,gpu:gpu&&(gpu.status==="measured"||gpu.status==="partial")?validPercent(gpu.percent):null,gpuPartial:gpu?.status==="partial",breakBefore:pendingBreak};
         history=recordUsage(history,point);
         if(current==="activity"&&resourceView==="history")trends.sample();
+        if(current==="activity"&&resourceView==="usage")usage.sample();
         alerts.sample(point);
         pendingBreak=false;
       }
@@ -305,6 +319,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
   }
   function render():void{
     syncDocker();
+    limits.show(current==="activity"&&resourceView==="limits");
     memoryCards.clear();
     container.replaceChildren();metrics=null;toolsList=null;processes=null;sampleLabel=null;processTable=null;processGpuNote=null;networkSelect=null;networkReading=null;networkStatus=null;
     container.classList.toggle("control-workspace",current==="control");
@@ -348,10 +363,11 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     if(current==="activity"){
       const views=el("div","","view-switch docker-switch");
       views.setAttribute("role","group");views.setAttribute("aria-label",dockerCopy.views);
-      for(const [view,text] of [["apps",dockerCopy.apps],["history",historyCopy.tab],["docker",dockerCopy.docker],["editors",ideCopy.tab],["devices",deviceCopy.tab]] as const){
+      for(const [view,text] of [["apps",dockerCopy.apps],["history",historyCopy.tab],["usage",usageCopy.tab],["limits",limitsCopy.tab],["docker",dockerCopy.docker],["editors",ideCopy.tab],["devices",deviceCopy.tab]] as const){
         const tab=document.createElement("button");tab.type="button";tab.className="secondary";
         tab.setAttribute("aria-pressed",String(resourceView===view));
-        tab.append(view==="docker"?toolLogo("docker",16):icon(view==="history"?"history":view==="apps"?"overview":view==="devices"?"computer":"project"));
+        const symbols={history:"history",usage:"usage",limits:"limits",apps:"overview",devices:"computer",editors:"project"} as const;
+        tab.append(view==="docker"?toolLogo("docker",16):icon(symbols[view]));
         tab.append(text);
         tab.onclick=()=>{
           if(resourceView===view)return;
@@ -363,10 +379,16 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
         views.append(tab);
       }
       liveHeader.prepend(views);
-      if(resourceView==="history"){
+      if(resourceView==="limits"){
+        liveHeader.classList.add("token-heading");
         label.remove();
-        container.append(liveHeader,trends.element);
-        trends.open();updateLive();return;
+        container.append(liveHeader,limits.element);updateLive();return;
+      }
+      if(resourceView==="history"||resourceView==="usage"){
+        const panel=resourceView==="usage"?usage:trends;
+        label.remove();
+        container.append(liveHeader,panel.element);
+        panel.open();updateLive();return;
       }
       if(showingDevices()){
         container.append(liveHeader,devices.element);updateLive();return;

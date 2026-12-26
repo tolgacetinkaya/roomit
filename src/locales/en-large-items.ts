@@ -1,4 +1,10 @@
 export const largeItemCopy = {
+  roots:"All folders",
+  browse:"Browse subfolders",
+  hierarchy:"Each folder includes its contents. Browse subfolders to see the next level. Totals count only the matching folders at this level.",
+  folderTotal:(size:string)=>size+" · Matching folders at this level",
+  noChildren:"No subfolders match this size and search.",
+  fileHint:"Bars compare file sizes on this page.",
   project: (name:string) => `Project · ${name}`,
   session: (name:string,others:number) => `Session · ${name}${others ? ` +${others}` : ""}`,
   sessions: (count:number) => `Recent session projects (${count})`,

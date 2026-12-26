@@ -1,5 +1,6 @@
 //! Passive local inventory. Never invoke adb, simctl or a device launcher.
 pub(crate) mod live;
+pub(crate) mod removal;
 use crate::{computer, disk_usage::{directory, measure, protected}, exclusions, workspaces, ScanRegistry};
 use roomit_core::Exclusions;
 use serde::Serialize;
@@ -23,6 +24,8 @@ fn udid(id: &str) -> bool {
 #[serde(rename_all="camelCase")]
 struct Device {
     id: String,
+    avd_id: Option<String>,
+    descriptor: Option<PathBuf>,
     platform: &'static str,
     name: String,
     runtime: String,
@@ -39,12 +42,21 @@ struct Image {
     disk: Option<Usage>,
 }
 
+#[derive(Serialize)]
+struct AvdLocation {
+    path: PathBuf,
+    status: &'static str,
+}
+
 #[derive(Default,Serialize)]
 pub(crate) struct Inventory {
+    #[serde(skip)]
+    descriptor_dirs: HashSet<PathBuf>,
     devices: Vec<Device>,
     images: Vec<Image>,
     skipped: usize,
     duplicates: usize,
+    locations: Vec<AvdLocation>,
 }
 
 #[derive(Serialize,Default)]
@@ -129,32 +141,64 @@ impl<'a> Reader<'a> {
         result
     }
 
-    fn android(&mut self, avds: &[PathBuf], sdks: &[PathBuf]) -> Result<(),String> {
+    fn android(&mut self, avds: &[PathBuf], sdks: &[PathBuf], selected:&[PathBuf], home:&Path) -> Result<(),String> {
         let mut configs=HashSet::new();
         let mut requested=HashSet::new();
-        for base in avds {
-            for file in self.children(base) {
+        let policy=crate::locations::Policy{home,excluded:self.policy};
+        let mut bases:Vec<_>=avds.iter().map(|p|(p.clone(),None)).collect();
+        // Inspect only explicit folders and the conventional project-local child.
+        // Re-check exclusions, mount availability and links on every refresh.
+        for path in selected {
+            self.check()?;
+            let index=self.report.locations.len();
+            let status=match policy.resolve(path) {
+                Ok(root)=>{
+                    let nested=policy.resolve(&root.join(".local/avd")).unwrap_or(root);
+                    bases.push((nested,Some(index)));
+                    "empty"
+                }
+                Err(reason)=>reason,
+            };
+            self.report.locations.push(AvdLocation{path:path.clone(),status});
+        }
+        for (base,custom) in bases {
+            for file in self.children(&base) {
                 self.check()?;
-                if file.extension().is_none_or(|e| e!="ini") || !configs.insert(file.clone()) {continue}
+                if file.extension().is_none_or(|e| e!="ini") {continue}
+                if !configs.insert(file.clone()) {
+                    if let Some(idx)=custom {self.report.locations[idx].status="duplicate";}
+                    continue;
+                }
                 let Some(id)=file.file_stem().and_then(|v|v.to_str()) else {continue};
                 let Some(bytes)=self.metadata(&file) else {self.report.skipped+=1;continue};
+                if let Some(dir)=file.parent(){self.report.descriptor_dirs.insert(dir.to_owned());}
                 let index=values(&bytes);
                 let path=index.get("path").map(PathBuf::from).unwrap_or_else(||file.with_extension("avd"));
+                let moved=custom.is_some() && path!=file.with_extension("avd");
+                if moved && !index.contains_key("target") {continue}
                 if path.extension().is_none_or(|e|e!="avd") || !path.is_absolute() {
                     self.report.skipped+=1;continue;
                 }
-                let Some(path)=self.folder(&path) else {self.report.skipped+=1;continue};
-                if !self.roots.insert(path.clone()) {continue}
+                let Ok(path)=policy.resolve(&path) else {self.report.skipped+=1;continue};
                 let Some(bytes)=self.metadata(&path.join("config.ini")) else {self.report.skipped+=1;continue};
                 let config=values(&bytes);
                 if config.is_empty() {self.report.skipped+=1;continue}
-                let name=config.get("avd.ini.displayname").or_else(||config.get("avd.name"))
-                    .copied().filter(|s|!s.is_empty()).unwrap_or(id);
+                // A moved registration must be an AVD, not an arbitrary project's INI redirect.
+                if moved && (!config.iter().any(|(k,v)|matches!(k.to_ascii_lowercase().as_str(),"avdid"|"avd.id") && *v==id)
+                    || config.get("image.sysdir.1").and_then(|s|image_relative(s)).is_none()) {
+                    self.report.skipped+=1;continue;
+                }
+                if !self.roots.insert(path.clone()) {continue}
+                let name=["avd.ini.displayname","avd.name"].iter()
+                    .filter_map(|k|config.get(k).copied())
+                    .find(|s|!s.is_empty() && *s!="<build>").unwrap_or(id);
+                if let Some(idx)=custom {self.report.locations[idx].status="ready";}
                 let image=config.get("image.sysdir.1").and_then(|v|image_relative(v));
                 let runtime=image.as_ref().map(|p|image_label(p)).unwrap_or_else(||index.get("target").copied().unwrap_or("").to_owned());
                 if let Some(image)=image {requested.insert(image);}
                 self.report.devices.push(Device {
                     id:key("android",id),platform:"Android",name:name.into(),runtime,path,
+                    avd_id:Some(id.to_owned()),descriptor:Some(file),
                     capacity:config.get("disk.dataPartition.size").and_then(|v|partition(v)),
                     booted:None,disk:None,
                 });
@@ -203,6 +247,7 @@ impl<'a> Reader<'a> {
             let state=info.get("state").and_then(|v|v.as_unsigned_integer());
             self.report.devices.push(Device {
                 id:key("apple",&id.to_ascii_uppercase()),platform:"Apple",name:name.into(),runtime,path:folder,
+                avd_id:None,descriptor:None,
                 capacity:None,booted:match state {Some(3)=>Some(true),Some(1)=>Some(false),_=>None},disk:None,
             });
         }
@@ -310,24 +355,23 @@ fn paths(home:&Path) -> (Vec<PathBuf>,Vec<PathBuf>) {
 
 #[tauri::command]
 pub(crate) async fn virtual_devices(
-    scan_id: String, disk: bool, on_progress: tauri::ipc::Channel<u64>,
+    scan_id: String, disk: bool, avd_locations: Option<Vec<PathBuf>>, on_progress: tauri::ipc::Channel<u64>,
     state: tauri::State<'_,ScanRegistry>, store: tauri::State<'_,exclusions::ExclusionStore>,
 ) -> Result<Inventory,String> {
     let lease=state.begin(scan_id)?;
     let store=store.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
         let home=computer::user_home().ok_or("Home folder unavailable")?;
-        let mut excluded:Vec<PathBuf>=store.paths()?.into_iter().map(PathBuf::from).collect();
-        excluded.extend(exclusions::automatic_paths().0);
-        let policy=Exclusions::new(&excluded,cfg!(target_os="macos"));
+        let policy=crate::scan_policy(&store)?;
         let mut reader=Reader::new(&policy,&lease.cancel);
         let (avds,sdks)=paths(&home);
-        reader.android(&avds,&sdks)?;
+        reader.android(&avds,&sdks,avd_locations.as_deref().unwrap_or_default(),&home)?;
         #[cfg(target_os="macos")]
         reader.apple(&home.join("Library/Developer/CoreSimulator"))?;
-        let report=reader.scan(disk,|n|{let _=on_progress.send(n);});
+        let report=reader.scan(disk,|n|{let _=on_progress.send(n);})?;
+        removal::remember(&report)?;
         drop(lease);
-        report
+        Ok(report)
     }).await.map_err(|_|"Could not measure virtual devices.".to_owned())?
 }
 

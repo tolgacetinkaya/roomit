@@ -1,0 +1,18 @@
+.scan-slots {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px;
+  margin-block:12px 18px;
+}
+.scan-slots .view-switch {flex-wrap:wrap; margin-right:auto; min-width:0}
+.scan-slots button {min-height:36px}
+.scan-slots .view-switch button[aria-pressed=true] {font-weight:750;box-shadow:inset 0 -2px var(--indicator)}
+.scope-empty {display:flex; gap:12px; align-items:center; color:var(--ink)}
+.scope-empty svg {flex:none}
+#main.choosing-scope #workspace-panel {display:none}
+#snapshot-title {overflow-wrap:anywhere}
+#snapshot-banner {align-items:stretch}
+#snapshot-banner > div {flex:1}
+#snapshot-banner #snapshot-watch-state:empty {display:none}
+@media(max-width:820px){
+  .scan-slots .view-switch {flex-basis:100%}
+  .scan-slots .view-switch button {flex:1;white-space:normal}
+}

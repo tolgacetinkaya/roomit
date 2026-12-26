@@ -21,6 +21,9 @@
 .size-browser:not(.size-grid) .size-page-list {gap:0}
 .size-browser:not(.size-grid) .file-result {border-width:1px 0 0;background:transparent;border-radius:0}
 .size-browser:not(.size-grid) .size-track {max-width:12em}
+.size-crumbs {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-block:12px}
+.size-crumbs button {max-width:100%;overflow-wrap:anywhere;padding:5px 9px}
+.size-crumbs [aria-current] {background:var(--selected-surface)}
 .project-review .group-right strong {font-size:16px}
 .project-review .group-card > summary {padding:12px 16px}
 .project-review .group-label {overflow-wrap:anywhere}

@@ -34,6 +34,7 @@ mod budgets;
 #[cfg_attr(not(target_os="macos"),allow(dead_code))]
 mod mac_probe;
 mod token_usage;
+mod codex_limits;
 mod duplicate_packages;
 mod archive;
 #[derive(Default)]
@@ -143,6 +144,7 @@ async fn inspect_workspace(
             if mode == "disk" { vec![computer::selected_root(&root, &roots)?] } else { roots }
         };
         let mut scope_key = growth::scope(&mode, ai_tool_id.as_deref(), &roots, &excluded_paths);
+        if mode=="folder" { scope_key=format!("unique-folder-v1:{scope_key}"); }
         if mode=="ai" {
             scope_key=serde_json::to_string(&("unique-ai-v1",scope_key,&plan.owners,&plan.blocked,&plan.unavailable))
                 .map_err(|e|e.to_string())?;
@@ -179,7 +181,9 @@ async fn inspect_workspace(
             let options = roomit_core::ScanOptions { max_entries: None, max_depth: None,
                 excluded_paths, exclude_app_bundles: cfg!(target_os = "macos"),
                 exclude_system_attributes: cfg!(windows), ..Default::default() };
-            roomit_core::scan_workspace_with_sink(&PathBuf::from(root), options, &_lease.cancel, &mut progress, &mut writer)
+            // Empty plan, same file identity accounting as AI scans.
+            let mut sink=locations::AiSink::new(&plan,&mut writer);
+            roomit_core::scan_workspace_with_sink(&PathBuf::from(root), options, &_lease.cancel, &mut progress, &mut sink)
         }.map_err(|error| error.to_string())?;
         let policy = roomit_core::Exclusions::new(&watch_policy.excluded_paths, watch_policy.app_bundles);
         let mut project_git = std::collections::BTreeMap::new();
@@ -242,6 +246,7 @@ async fn inspect_workspace(
         report.growth = Some(comparison.unwrap_or_else(|error|
             growth::Growth { note:format!("Comparison unavailable: {error}"), ..Default::default() }));
         report.scan_duration_ms = Some(scan_started.elapsed().as_millis() as u64);
+        snapshot.slot = saved_scan::slot(&report);
         if comparison_failed {
             report.persistence_error = Some("Could not compare scans. Previous saved results preserved.".into());
         } else if let Err(error) = saved.save(&mut snapshot, &report) { report.persistence_error = Some(error); }
@@ -262,7 +267,7 @@ async fn computer_scan_roots() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-async fn load_last_scan(saved: tauri::State<'_, saved_scan::SavedScanStore>, indexes: tauri::State<'_, size_index::ResultIndexes>,
+async fn load_last_scan(slot: Option<String>, saved: tauri::State<'_, saved_scan::SavedScanStore>, indexes: tauri::State<'_, size_index::ResultIndexes>,
     history: tauri::State<'_, resource_history::Store>,
     scans: tauri::State<'_, ScanRegistry>, exclusions: tauri::State<'_, exclusions::ExclusionStore>, watches: tauri::State<'_, watch::WatchRegistry>) -> Result<Option<DesktopReport>, String> {
     let saved = saved.inner().clone(); let indexes = indexes.inner().clone(); let scans = scans.inner().clone();
@@ -271,7 +276,12 @@ async fn load_last_scan(saved: tauri::State<'_, saved_scan::SavedScanStore>, ind
     tauri::async_runtime::spawn_blocking(move || {
         let active = scans.0.lock().map_err(|_| "Could not read scan state.")?;
         if active.is_some() { return Err("Saved results cannot be loaded while scanning.".into()); }
-        let Some((report, snapshot)) = saved.load()? else { return Ok(None) };
+        let Some((report, snapshot)) = saved.load_slot(slot.as_deref())? else { return Ok(None) };
+        // Restoring additional tabs must not displace the latest live watch.
+        if slot.is_some() {
+            indexes.publish(snapshot)?;
+            return Ok(Some(report));
+        }
         let mut policy = match &report.watch_policy { Some(policy) => policy.clone(), None => {
             let mut excluded_paths: Vec<PathBuf> = exclusions.paths()?.into_iter().map(PathBuf::from).collect();
             excluded_paths.extend(exclusions::automatic_paths().0); excluded_paths.push(exclusions.directory()); excluded_paths.push(saved.directory.clone());
@@ -411,14 +421,17 @@ async fn discover_ai_tools() -> Result<inventory::Inventory, String> {
 }
 #[tauri::command]
 async fn resource_snapshot(state: tauri::State<'_, monitor::Monitor>, include_devices: Option<bool>,
+    previous_sample_ms: Option<u64>,
     store: tauri::State<'_, exclusions::ExclusionStore>, history: tauri::State<'_, resource_history::Store>) -> Result<budgets::Live, String> {
     let state = state.inner().clone();
     let history = history.inner().clone();
+    let store = store.inner().clone();
     let directory = store.directory();
     tauri::async_runtime::spawn_blocking(move || {
-        let sample = state.0.lock().map_err(|_| "Could not read live monitoring state.")?
-            .sample_with_devices(include_devices.unwrap_or(false));
-        history.record(&sample);
+        let policy = history.project_policy(&store);
+        let (sample, groups) = state.0.lock().map_err(|_| "Could not read live monitoring state.")?
+            .sample_for_history(include_devices.unwrap_or(false), policy.as_deref());
+        history.record_usage(&sample, &groups, previous_sample_ms);
         Ok(budgets::live(sample, &directory))
     }).await.map_err(|e| e.to_string())?
 }
@@ -468,10 +481,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![locations::ai_locations, devices::virtual_devices,
+            devices::removal::preview_avd_removal, devices::removal::confirm_avd_removal,
             mcp::mcp_settings, budgets::resource_budgets, model_inventory::model_inventory, unused_dependencies,
-            token_usage::token_usage, duplicate_packages::duplicate_packages,
+            codex_limits::codex_limits, token_usage::token_usage, duplicate_packages::duplicate_packages,
             ide::ide_storage, docker::docker_stats, docker::docker_storage, docker::docker_inventory,
-            worktrees::worktree_storage,
+            worktrees::worktree_storage, resource_history::usage::ai_usage,
             sessions::agents::session_agents, sessions::family::session_families, resource_history::resource_history,
             verify_models, cancel_verification, inspect_workspace, cancel_scan, computer_scan_roots, local_disks, reveal_path, query_size_entries, cancel_size_query, get_exclusions, change_exclusions, load_last_scan, watch_status, discover_projects, find_dependency_projects, check_project_dependencies, dependency_advisories::open_dependency_source, discover_ai_tools, resource_snapshot, map_children, archive::personal_folders, archive::scan_archive, archive::archive_page, updates::check_for_update, updates::install_release, updates::download_latest_portable])
         .run(tauri::generate_context!())
