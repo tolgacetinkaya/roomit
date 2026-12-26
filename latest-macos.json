@@ -1,11 +1,11 @@
 {
-  "version": "0.5.2",
-  "notes": "Apple Silicon Mac test build. Install in Applications. Updates require confirmation. Try per-tool soft budgets, observed TCP traffic and experimental Apple GPU readings in Live resources. This test app is ad-hoc signed and not Apple notarized.",
-  "pub_date": "2026-12-25T11:47:07.541Z",
+  "version": "0.5.4",
+  "notes": "Roomit 0.5.4 for Apple Silicon keeps AI locations and selected folder scans separate, shows scan times and skipped links, and adds Codex usage limits and Android virtual device removal previews. Android removal requires explicit confirmation. Install in Applications. This test build is ad-hoc signed and has not been notarized by Apple.",
+  "pub_date": "2026-12-26T01:06:56.569Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2VoNys4V0gvdlkrQjZYZmZQU3lKTTZUcjRuQktpL2R3aHRPa2w5VUxzYVU4SEJib2tHSUJFWDV6L3dmVXZYYmRTMm5EQzdZZHFKQWRQL09JanVKc1RiLzRtMEdQU0EwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTk5MjI3CWZpbGU6Um9vbWl0LTAuNS4yLW1hY29zLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjUuMgo5VURHVWhrdmJLUGhrdE9xcDZmK0JkZUJtNFlGeW9qc0R3ZUdYR0s1KzFaS1JoMjdwZEFNaDdIK0dEbjR3aUhHRmdYMDI3cXc0bWlTeUJuangxRUpBZz09Cg==",
-      "url": "https://github.com/tolgacetinkaya/roomit/releases/download/v0.5.2-macos-test.1/Roomit-0.5.2-macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2VoNys4V0gvdlhKOUtLSUhUM1FHaWFRSnc4WWJJcGNZS1c4eFhrNWhyZzBNYjZROU9mWHZpbjRSbW1EM1VWWFhkRFdNZkFVaFJkbEpoZGM3NDRhZ040S1MvcUoyUXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjQ3MTg4CWZpbGU6Um9vbWl0LTAuNS40LW1hY29zLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjUuNAoxZE1BaFVsbUJhQlBmdjVFSWw5cktZek1HWUk5dzh0L1VKaVlvUHI2N2krOHgxcVBMQ1FINEE5Z2dOMlhzNllnVEl6YzBOMFpxZHBMSjFiSzR6ZXNCUT09Cg==",
+      "url": "https://github.com/tolgacetinkaya/roomit/releases/download/v0.5.4-macos-test.1/Roomit-0.5.4-macos-arm64.app.tar.gz"
     }
   }
 }
