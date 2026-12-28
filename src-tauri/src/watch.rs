@@ -292,7 +292,7 @@ mod tests {
         fs::write(&log,b"one").unwrap();
         let mut writer=crate::size_index::IndexWriter::new().unwrap();
         let name=roomit_core::display_path(&log.canonicalize().unwrap());
-        writer.record(&SizedEntry {path:name.clone(),kind:EntryKind::File,logical_bytes:3,size_complete:true}).unwrap();
+        writer.record(&SizedEntry { allocated_bytes: None, path:name.clone(),kind:EntryKind::File,logical_bytes:3,size_complete:true}).unwrap();
         session.storage_index=Some(Arc::new(writer.finish("storage".into()).unwrap()));
         let wait_event = || {
             let deadline=Instant::now()+Duration::from_secs(5);
@@ -321,7 +321,7 @@ mod tests {
         let temporary = root.join("temporary");
         fs::write(&created, b"new file").unwrap();
         let mut writer = crate::size_index::IndexWriter::new().unwrap();
-        writer.record(&SizedEntry { path: roomit_core::display_path(&removed), kind: EntryKind::File,
+        writer.record(&SizedEntry { allocated_bytes: None,  path: roomit_core::display_path(&removed), kind: EntryKind::File,
             logical_bytes: 6, size_complete: true }).unwrap();
         let index = writer.finish("storage".into()).unwrap();
         for (path, different) in [(temporary, false), (created, true), (removed, true)] {

@@ -215,7 +215,7 @@ mod tests {
         let indexes=ResultIndexes::default();
         for (i,(id,kind)) in [("home","ai"),("demo","recursive"),("app","ai"),("new","ai")].iter().enumerate(){
             let mut writer=IndexWriter::new_in(&store.directory).unwrap();
-            writer.record(&SizedEntry{kind:EntryKind::File,path:format!("{id}.bin"),logical_bytes:6_000_000_000,size_complete:true}).unwrap();
+            writer.record(&SizedEntry { allocated_bytes: None, kind:EntryKind::File,path:format!("{id}.bin"),logical_bytes:6_000_000_000,size_complete:true}).unwrap();
             let mut index=writer.finish(id.to_string()).unwrap();
             let mut r=report(id,&source);
             r.report.scope=kind.to_string();
@@ -365,7 +365,7 @@ mod tests {
         let expected = serde_json::to_value(&report).unwrap();
         let mut writer = IndexWriter::new_in(&store.directory).unwrap();
         for number in 0..10_073 {
-            writer.record(&SizedEntry { kind: EntryKind::File, path: format!("/Arşiv/model-{number:05}"), logical_bytes: if number == 10_072 { u64::MAX } else { 5_000_000_000 }, size_complete: number != 10_072 }).unwrap();
+            writer.record(&SizedEntry { allocated_bytes: None,  kind: EntryKind::File, path: format!("/Arşiv/model-{number:05}"), logical_bytes: if number == 10_072 { u64::MAX } else { 5_000_000_000 }, size_complete: number != 10_072 }).unwrap();
         }
         let mut snapshot = writer.finish("scan-id".into()).unwrap();
         store.save(&mut snapshot, &report).unwrap();

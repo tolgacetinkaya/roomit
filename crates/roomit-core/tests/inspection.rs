@@ -204,6 +204,7 @@ fn a_queued_directory_disappearing_does_not_abort_other_subtrees() {
         }
     }).unwrap();
     assert!(removed);
+    assert_eq!(report.stats.read_errors.as_ref().unwrap().not_found, 1);
     assert_eq!(report.stats.errors, 1);
     assert_eq!(report.stats.total_logical_bytes, 8);
     assert!(!report.total_size_complete);
@@ -282,6 +283,11 @@ fn hardlinks_count_logical_lengths_per_path_not_physical_space() {
     let report = inspect_workspace(fixture.path()).unwrap();
     assert_eq!(report.stats.files_scanned, 2);
     assert_eq!(report.stats.total_logical_bytes, 18);
+    let first = fixture.path().join("one");
+    let disk = roomit_core::measure_file(&first, &fs::metadata(&first).unwrap(), &mut Default::default(), true)
+        .unwrap().unwrap().1.unwrap();
+    assert_eq!(report.stats.total_allocated_bytes, Some(disk));
+    assert_eq!(report.roots[0].allocated_bytes, Some(disk));
 }
 
 #[test]
@@ -437,4 +443,55 @@ fn project_modules_have_independent_totals_even_if_findings_are_truncated() {
         &AtomicBool::new(false), |_| {}).unwrap();
     assert!(limited.results_truncated);
     assert_eq!(limited.projects[0].node_modules.as_ref().unwrap().logical_bytes, 8);
+}
+
+#[test]
+fn allocated_blocks_roll_up_from_files_to_findings_projects_and_roots() {
+    let tmp = tempdir().unwrap();
+    file(tmp.path(), "package.json", 0);
+    let modules = tmp.path().join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    let image = modules.join("sample.raw");
+    let f = fs::File::create(&image).unwrap();
+    f.set_len(1024 * 1024).unwrap();
+    drop(f);
+    let report = inspect_workspace(tmp.path()).unwrap();
+    let allocated = report.stats.total_allocated_bytes.unwrap();
+    assert_eq!(report.stats.allocation_unavailable, 0);
+    assert_eq!(report.stats.total_logical_bytes, 1024 * 1024);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(allocated, fs::metadata(&image).unwrap().blocks() * 512);
+    }
+    assert_eq!(report.roots[0].allocated_bytes, Some(allocated));
+    let project = &report.projects[0];
+    assert_eq!(project.node_modules.as_ref().unwrap().allocated_bytes, Some(allocated));
+    assert_eq!(report.findings.iter().find(|f| f.path.ends_with("node_modules")).unwrap().allocated_bytes, Some(allocated));
+    assert_eq!(report.largest_entries.iter().find(|e| e.path.ends_with("sample.raw")).unwrap().allocated_bytes, Some(allocated));
+    let mut json = serde_json::to_value(report).unwrap();
+    assert_eq!(json["stats"]["totalAllocatedBytes"], allocated.to_string());
+    json["stats"].as_object_mut().unwrap().remove("totalAllocatedBytes");
+    json["stats"].as_object_mut().unwrap().remove("readErrors");
+    let old: roomit_core::InspectionReport = serde_json::from_value(json).unwrap();
+    assert!(old.stats.total_allocated_bytes.is_none());
+    assert!(old.stats.read_errors.is_none());
+}
+
+#[test]
+fn read_error_counts_do_not_depend_on_log_samples() {
+    use std::io::ErrorKind;
+    let tmp = tempdir().unwrap();
+    let roots: Vec<_> = (0..8).map(|i| tmp.path().join(format!("gone-{i}"))).collect();
+    let options = ScanOptions { max_warnings: 1, ..Default::default() };
+    let mut report = roomit_core::scan_locations(&roots, options, &AtomicBool::new(false), |_| {}).unwrap();
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings_omitted, 7);
+    assert!(report.stats.total_allocated_bytes.is_none());
+    for kind in [ErrorKind::PermissionDenied, ErrorKind::ResourceBusy, ErrorKind::Other] {
+        report.stats.record_read_error(kind);
+    }
+    let counts = report.stats.read_errors.unwrap();
+    assert_eq!((counts.not_found, counts.permission_denied, counts.unavailable, counts.other), (8, 1, 1, 1));
+    assert_eq!(report.stats.errors, 11);
 }

@@ -1,6 +1,8 @@
 //! Read-only development/AI discovery and logical size accounting.
 //! No file contents are opened. Symlinks and Windows reparse points are skipped.
 
+mod allocation;
+pub use allocation::measure_file;
 mod model;
 mod rules;
 mod scanner;

@@ -33,6 +33,8 @@ pub struct Finding {
     pub reason: String,
     #[serde(serialize_with = "serialize_bytes", deserialize_with = "deserialize_bytes")]
     pub logical_bytes: u64,
+    #[serde(default, with = "optional_bytes")]
+    pub allocated_bytes: Option<u64>,
     pub size_complete: bool,
 }
 
@@ -41,6 +43,8 @@ pub struct Finding {
 pub struct SizedEntry {
     #[serde(serialize_with = "serialize_bytes", deserialize_with = "deserialize_bytes")]
     pub logical_bytes: u64,
+    #[serde(default, with = "optional_bytes")]
+    pub allocated_bytes: Option<u64>,
     pub path: String,
     pub kind: EntryKind,
     pub size_complete: bool,
@@ -54,6 +58,7 @@ impl Ord for SizedEntry {
             .then_with(|| other.path.cmp(&self.path))
             .then(self.kind.cmp(&other.kind))
             .then(self.size_complete.cmp(&other.size_complete))
+            .then(self.allocated_bytes.cmp(&other.allocated_bytes))
     }
 }
 impl PartialOrd for SizedEntry {
@@ -80,12 +85,39 @@ pub struct Project {
 pub struct ProjectSize {
     #[serde(serialize_with = "serialize_bytes", deserialize_with = "deserialize_bytes")]
     pub logical_bytes: u64,
+    #[serde(default, with = "optional_bytes")]
+    pub allocated_bytes: Option<u64>,
     pub size_complete: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ScanStatus { Completed, Cancelled, Limited }
+
+/// Counts survive the bounded log. Classify the original I/O error before formatting it.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadErrors {
+    pub permission_denied: u64,
+    pub not_found: u64,
+    pub unavailable: u64,
+    pub other: u64,
+}
+
+impl ScanStats {
+    pub fn record_read_error(&mut self, kind: std::io::ErrorKind) {
+        use std::io::ErrorKind::*;
+        self.errors += 1;
+        let counts = self.read_errors.get_or_insert_with(ReadErrors::default);
+        match kind {
+            PermissionDenied => counts.permission_denied += 1,
+            NotFound | NotADirectory | IsADirectory => counts.not_found += 1,
+            ResourceBusy | TimedOut | WouldBlock | NotConnected | NetworkDown |
+            NetworkUnreachable | HostUnreachable | StaleNetworkFileHandle => counts.unavailable += 1,
+            _ => counts.other += 1,
+        }
+    }
+}
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +130,13 @@ pub struct ScanStats {
     pub skipped_mounts: u64,
     pub excluded_entries: u64,
     pub errors: u64,
+    #[serde(default)]
+    pub read_errors: Option<ReadErrors>,
+    #[serde(default)]
+    pub allocation_unavailable: u64,
+    /// Allocated blocks for measured files only. Older scans have no allocation data.
+    #[serde(default, with = "optional_bytes")]
+    pub total_allocated_bytes: Option<u64>,
     pub projects_found: u64,
     pub findings_found: u64,
     /// Sum of regular file lengths, counting each encountered directory entry.
@@ -130,6 +169,8 @@ pub struct RootReport {
     pub status: RootStatus,
     #[serde(serialize_with = "serialize_bytes", deserialize_with = "deserialize_bytes")]
     pub logical_bytes: u64,
+    #[serde(default, with = "optional_bytes")]
+    pub allocated_bytes: Option<u64>,
     pub size_complete: bool,
     pub error: Option<String>,
 }
@@ -161,4 +202,22 @@ fn serialize_bytes<S: serde::Serializer>(bytes: &u64, serializer: S) -> Result<S
 
 fn deserialize_bytes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     String::deserialize(deserializer)?.parse().map_err(serde::de::Error::custom)
+}
+
+
+mod optional_bytes {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
+        match bytes {
+            Some(n) => serializer.serialize_str(&n.to_string()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+        Option::<String>::deserialize(deserializer)?
+            .map(|s| s.parse().map_err(serde::de::Error::custom))
+            .transpose()
+    }
 }

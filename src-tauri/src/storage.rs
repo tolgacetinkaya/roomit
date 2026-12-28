@@ -170,7 +170,7 @@ mod tests {
         let roots = vec![(root.clone(), "claude-code".into())];
         let mut data = Breakdown::new();
         for path in ["projects/demo/thread.jsonl", "projects/demo/tool-results/image.png", "debug/run.txt", "plugins/cache/file", "settings.json"] {
-            record(&mut data, &roots, &SizedEntry { path: root.join(path).to_string_lossy().into_owned(), kind: EntryKind::File, logical_bytes: 9, size_complete: true });
+            record(&mut data, &roots, &SizedEntry { allocated_bytes: None,  path: root.join(path).to_string_lossy().into_owned(), kind: EntryKind::File, logical_bytes: 9, size_complete: true });
         }
         let info = &data["claude-code"];
         assert_eq!(info.categories["other"].bytes, 9);

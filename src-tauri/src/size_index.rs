@@ -6,7 +6,7 @@ use std::{collections::HashMap, io, path::PathBuf,
 use tempfile::TempDir;
 
 const PAGE_SIZE: usize = 50;
-const INSERT: &str = "INSERT OR REPLACE INTO entries(kind,sort_key,path,search_key,complete,parent_key) VALUES(?1,?2,?3,?4,?5,?6)";
+const INSERT: &str = "INSERT OR REPLACE INTO entries(kind,sort_key,path,search_key,complete,parent_key,allocated) VALUES(?1,?2,?3,?4,?5,?6,?7)";
 const FILTER: &str = "kind=?1 AND sort_key<=?2 AND instr(search_key,?3)>0";
 
 fn kind_number(kind: &str) -> Result<i64, String> {
@@ -60,7 +60,7 @@ impl IndexWriter {
         connection.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL;
             PRAGMA cache_size=-4096; PRAGMA temp_store=FILE; PRAGMA mmap_size=0;
             CREATE TABLE entries(kind INTEGER NOT NULL, sort_key TEXT NOT NULL, path TEXT NOT NULL,
-                search_key TEXT NOT NULL, complete INTEGER NOT NULL, parent_key TEXT NOT NULL,
+                search_key TEXT NOT NULL, complete INTEGER NOT NULL, parent_key TEXT NOT NULL, allocated INTEGER,
                 PRIMARY KEY(kind,sort_key,path)) WITHOUT ROWID;
             CREATE INDEX map_children ON entries(parent_key,sort_key,path);
             CREATE TABLE folder_keys(key TEXT PRIMARY KEY, search_key TEXT NOT NULL) WITHOUT ROWID;
@@ -93,7 +93,8 @@ impl SizeSink for IndexWriter {
             if !crate::models::record(&self.connection,entry)? {self.skipped_models+=1;}
             self.connection.prepare_cached(INSERT)?.execute(params![kind, size_key(entry.logical_bytes),
                 entry.path, search_key(&entry.path), entry.size_complete,
-                map_key(&std::path::Path::new(&entry.path).parent().unwrap_or(std::path::Path::new("")).to_string_lossy())])?;
+                map_key(&std::path::Path::new(&entry.path).parent().unwrap_or(std::path::Path::new("")).to_string_lossy()),
+                entry.allocated_bytes.map(|n| n as i64)])?;
             if kind==1 {
                 self.connection.prepare_cached("INSERT OR REPLACE INTO folder_keys VALUES(?1,?2)")?
                     .execute(params![map_key(&entry.path), search_key(&entry.path)])?;
@@ -177,6 +178,20 @@ pub(crate) struct SizePage {
     pub has_next: bool,
 }
 
+// The new column is optional for old read-only indexes. Preserve all 64 bits
+// in SQLite's signed integer slot. Sorting and thresholds still use sort_key.
+fn allocation_column(db: &Connection) -> rusqlite::Result<&'static str> {
+    let present: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('entries') WHERE name='allocated')",
+        [], |row| row.get(0),
+    )?;
+    Ok(if present { "allocated" } else { "NULL" })
+}
+
+fn allocation(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Option<u64>> {
+    Ok(row.get::<_, Option<i64>>(column)?.map(|n| n as u64))
+}
+
 // Saved scans from before hierarchical browsing lack the lookup table.
 // Build it only in SQLite temporary storage, leaving the saved scan untouched.
 fn ensure_folder_keys(db:&Connection) -> rusqlite::Result<()> {
@@ -221,11 +236,12 @@ impl IndexSnapshot {
     pub fn map_children(&self, path: &str) -> Result<Vec<SizedEntry>, String> {
         if path.len() > 131_072 { return Err("Invalid folder path.".into()); }
         let connection = Connection::open_with_flags(&self.database, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
-        let mut statement = connection.prepare("SELECT kind,sort_key,path,complete FROM entries WHERE parent_key=?1 ORDER BY sort_key,path LIMIT 80")
+        let disk = allocation_column(&connection).map_err(|e| e.to_string())?;
+        let mut statement = connection.prepare(&format!("SELECT kind,sort_key,path,complete,{disk} FROM entries WHERE parent_key=?1 ORDER BY sort_key,path LIMIT 80"))
             .map_err(|_| "This older scan has no subfolder map. Rescan to enable it.".to_string())?;
         let entries = statement.query_map([map_key(path)], |row| {
             let key: String = row.get(1)?;
-            Ok(SizedEntry { kind: if row.get::<_,i64>(0)? == 0 { EntryKind::File } else { EntryKind::Directory }, logical_bytes: u64::MAX - key.parse::<u64>().map_err(|_| rusqlite::Error::InvalidQuery)?, path: row.get(2)?, size_complete: row.get(3)? })
+            Ok(SizedEntry { allocated_bytes: allocation(row, 4)?, kind: if row.get::<_,i64>(0)? == 0 { EntryKind::File } else { EntryKind::Directory }, logical_bytes: u64::MAX - key.parse::<u64>().map_err(|_| rusqlite::Error::InvalidQuery)?, path: row.get(2)?, size_complete: row.get(3)? })
         }).map_err(|e| e.to_string())?.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())?;
         Ok(entries)
     }
@@ -280,26 +296,27 @@ impl IndexSnapshot {
             };
             let boundary = if request.cursor.is_some() { if previous { " AND (sort_key,path)<(?5,?6)" } else { " AND (sort_key,path)>(?5,?6)" } } else { "" };
             let order = if previous { "sort_key DESC,path DESC" } else { "sort_key,path" };
-            let sql = format!("SELECT sort_key,path,complete FROM entries WHERE {filter}{boundary} ORDER BY {order} LIMIT {PAGE_SIZE}");
+            let disk = allocation_column(&connection)?;
+            let sql = format!("SELECT sort_key,path,complete,{disk} FROM entries WHERE {filter}{boundary} ORDER BY {order} LIMIT {PAGE_SIZE}");
             let mut statement = connection.prepare(&sql)?;
-            let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(Cursor, bool)> {
-                Ok((Cursor { sort_key: row.get(0)?, path: row.get(1)? }, row.get(2)?))
+            let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(Cursor, bool, Option<u64>)> {
+                Ok((Cursor { sort_key: row.get(0)?, path: row.get(1)? }, row.get(2)?, allocation(row, 3)?))
             };
-            let mut values: Vec<(Cursor, bool)> = if let Some(cursor) = &request.cursor {
+            let mut values: Vec<(Cursor, bool, Option<u64>)> = if let Some(cursor) = &request.cursor {
                 statement.query_map(params![kind, threshold, needle, parent, cursor.sort_key, cursor.path], map_row)?.collect::<rusqlite::Result<_>>()?
             } else { statement.query_map(params![kind, threshold, needle, parent], map_row)?.collect::<rusqlite::Result<_>>()? };
             if previous { values.reverse(); }
-            let first = values.first().map(|(cursor, _)| cursor.clone());
-            let last = values.last().map(|(cursor, _)| cursor.clone());
+            let first = values.first().map(|(cursor, ..)| cursor.clone());
+            let last = values.last().map(|(cursor, ..)| cursor.clone());
             let exists = |cursor: &Cursor, operator: &str| -> rusqlite::Result<bool> {
                 connection.query_row(&format!("SELECT EXISTS(SELECT 1 FROM entries WHERE {filter} AND (sort_key,path){operator}(?5,?6) LIMIT 1)"),
                     params![kind, threshold, needle, parent, cursor.sort_key, cursor.path], |row| row.get(0))
             };
             let has_previous = first.as_ref().map(|cursor| exists(cursor, "<")).transpose()?.unwrap_or(false);
             let has_next = last.as_ref().map(|cursor| exists(cursor, ">")).transpose()?.unwrap_or(false);
-            let entries = values.into_iter().map(|(cursor, complete)| {
+            let entries = values.into_iter().map(|(cursor, complete, allocated_bytes)| {
                 let key = cursor.sort_key.parse::<u64>().map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
-                Ok(SizedEntry { logical_bytes: u64::MAX - key,
+                Ok(SizedEntry { allocated_bytes, logical_bytes: u64::MAX - key,
                     path: cursor.path, kind: if kind == 0 { EntryKind::File } else { EntryKind::Directory }, size_complete: complete })
             }).collect::<rusqlite::Result<_>>()?;
             Ok(SizePage { entries, folder_bytes, folder_complete, total, first, last, has_previous, has_next })
@@ -350,10 +367,26 @@ mod tests {
             direction: "next".into(), include_total: true }
     }
     fn entry(path: String, bytes: u64, kind: EntryKind) -> SizedEntry {
-        SizedEntry { path, logical_bytes: bytes, kind, size_complete: true }
+        SizedEntry { path, allocated_bytes: None, logical_bytes: bytes, kind, size_complete: true }
     }
     fn page(index: &IndexSnapshot, request: &PageRequest) -> SizePage {
         index.query(request, Arc::new(AtomicBool::new(false))).unwrap()
+    }
+
+    #[test]
+    fn allocation_survives_paging_and_read_only_legacy_indexes() {
+        let mut writer = IndexWriter::new().unwrap();
+        let mut item = entry("/sample/file".into(), u64::MAX, EntryKind::File);
+        item.allocated_bytes = Some(u64::MAX - 4);
+        writer.record(&item).unwrap();
+        let index = writer.finish("new".into()).unwrap();
+        assert_eq!(page(&index, &request("file", 0)).entries, [item.clone()]);
+        assert_eq!(index.map_children("/sample").unwrap(), [item]);
+        // Simulate a pre-0.5.5 database, without changing the read path.
+        Connection::open(&index.database).unwrap()
+            .execute_batch("ALTER TABLE entries DROP COLUMN allocated").unwrap();
+        assert_eq!(page(&index, &request("file", 0)).entries[0].allocated_bytes, None);
+        assert_eq!(index.map_children("/sample").unwrap()[0].allocated_bytes, None);
     }
 
     #[test]

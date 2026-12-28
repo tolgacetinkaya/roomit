@@ -200,11 +200,11 @@ impl Plan {
         for entry in &self.unavailable {
             let message=format!("Custom AI folder unavailable: {}. Reconnect the drive and rescan.",entry.path.display());
             report.total_size_complete=false;
-            report.stats.errors+=1;
+            report.stats.record_read_error(io::ErrorKind::NotConnected);
             report.warnings.push(message.clone());
             report.roots.push(roomit_core::RootReport {
                 path:roomit_core::display_path(&entry.path),status:roomit_core::RootStatus::Failed,
-                size_complete:false,logical_bytes:0,error:Some(message),
+                size_complete:false,logical_bytes:0,allocated_bytes:None,error:Some(message),
             });
         }
     }
@@ -214,23 +214,22 @@ impl Plan {
 pub(crate) struct AiSink<'a> {
     writer:&'a mut crate::size_index::IndexWriter,
     boundaries:HashSet<PathBuf>,
-    links:HashSet<(u64,u64)>,
 }
 
 impl<'a> AiSink<'a> {
     pub fn new(plan:&Plan, writer:&'a mut crate::size_index::IndexWriter) -> Self {
         plan.configure(writer);
         let boundaries=plan.owners.keys().chain(&plan.blocked).map(|p|p.canonicalize().unwrap_or_else(|_|p.clone())).collect();
-        Self{writer,boundaries,links:HashSet::new()}
+        Self{writer,boundaries}
     }
 }
 
 impl roomit_core::SizeSink for AiSink<'_> {
     fn include(&mut self,path:&Path,meta:&fs::Metadata)->io::Result<bool>{
         if meta.is_dir() {return Ok(!self.boundaries.contains(path));}
-        if !meta.is_file() {return Ok(true);}
-        Ok(disk_usage::measure(path,meta,&mut self.links,false)?.is_some())
+        Ok(true)
     }
+    fn unique_files(&self) -> bool { true }
     fn record(&mut self,entry:&roomit_core::SizedEntry)->io::Result<()> {
         self.writer.record(entry)
     }

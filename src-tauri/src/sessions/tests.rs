@@ -386,10 +386,10 @@ fn over_one_hundred_thousand_files_and_edges_survive_paging_and_rescan() {
         let db=Connection::open(&index.database).unwrap();
         db.execute_batch("PRAGMA temp_store=FILE; PRAGMA cache_size=-4096; PRAGMA temp.cache_size=-4096;
             BEGIN; CREATE TABLE baseline(scope TEXT); INSERT INTO baseline VALUES('codex')").unwrap();
-        db.execute("INSERT INTO entries VALUES(1,'0',?1,'',1,?2)",
+        db.execute("INSERT INTO entries VALUES(1,'0',?1,'',1,?2,NULL)",
             params![sessions.to_str(),map_key(root.to_str().unwrap())]).unwrap();
         db.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100003)
-            INSERT INTO entries SELECT 0,?1,?2||i||'.jsonl','',1,?3 FROM n",
+            INSERT INTO entries SELECT 0,?1,?2||i||'.jsonl','',1,?3,NULL FROM n",
             params![(u64::MAX-time).to_string(),prefix,map_key(sessions.to_str().unwrap())]).unwrap();
         db.execute("INSERT INTO session_ids SELECT path,path FROM entries WHERE kind=0",[]).unwrap();
         let started=std::time::Instant::now();

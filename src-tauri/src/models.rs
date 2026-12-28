@@ -125,7 +125,7 @@ mod tests {
         }
         std::fs::hard_link(root.join("one.gguf"),root.join("alias.gguf")).unwrap();
         for name in ["one.gguf","two.safetensors","different.gguf","ignore.txt","alias.gguf"] {
-            writer.record(&SizedEntry{path:root.join(name).to_string_lossy().into_owned(),logical_bytes:4,size_complete:true,kind:EntryKind::File}).unwrap();
+            writer.record(&SizedEntry { allocated_bytes: None, path:root.join(name).to_string_lossy().into_owned(),logical_bytes:4,size_complete:true,kind:EntryKind::File}).unwrap();
         }
         let index=writer.finish("test".into()).unwrap();
         let list=groups(&index).unwrap();
