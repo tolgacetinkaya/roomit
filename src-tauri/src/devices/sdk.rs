@@ -6,8 +6,15 @@ use std::{
     sync::mpsc, time::{Duration, Instant},
 };
 
-const MISSING:&str="Android SDK Command-line Tools (latest) and a compatible JDK are required for AVD removal.";
-const INVALID:&str="The Android SDK did not confirm a unique device ID and data path. Check this AVD in Android Studio.";
+const MISSING:&str="Check the Android SDK location and install Command-line Tools (latest) in Android Studio.";
+const JAVA:&str="No usable JDK found. Check JAVA_HOME or the Android Studio bundled JDK.";
+const FORMAT:&str="Incomplete or unexpected avdmanager output. Check Command-line Tools and refresh devices.";
+const UNLOADED:&str="The SDK could not load all AVD registrations. Check Device Manager for broken devices.";
+const IMAGE:&str="The SDK reports a missing system image in this AVD folder. Check installed images in Android Studio.";
+const ID:&str="The SDK did not list the exact AVD ID from the .ini filename. Check the AVD folder and refresh devices.";
+const PATH:&str="The SDK data path differs from the registered .avd folder. Check the .ini path and refresh devices.";
+const INACCESSIBLE:&str="An SDK data path is missing, linked, excluded or unreadable. Check the AVD folder and refresh devices.";
+const DUPLICATE:&str="Multiple SDK entries share a device ID or overlap this data folder. Check duplicate registrations.";
 const FAILED:&str="Could not verify the Android SDK list. Check Command-line Tools and JAVA_HOME, then refresh devices.";
 const TIMEOUT:&str="Android SDK timed out. Refresh devices and check both locations before trying again.";
 
@@ -39,7 +46,7 @@ impl Sdk {
         #[cfg(target_os="macos")]
         candidates.push(PathBuf::from("/Applications/Android Studio.app/Contents/jbr/Contents/Home"));
         let java=candidates.into_iter().map(|p|p.join(if cfg!(windows){"bin/java.exe"}else{"bin/java"}))
-            .find(|p|available(p)).ok_or(MISSING)?;
+            .find(|p|available(p)).ok_or(JAVA)?;
         Ok(Self{java,root})
     }
 
@@ -102,33 +109,53 @@ impl Manager for Sdk {
     }
 }
 
-pub(super) fn verify(manager:&impl Manager,target:&Target,present:bool)->Result<(),String>{
-    let list=manager.list(target.descriptor.parent().ok_or(INVALID)?)?;
+pub(super) fn verify(manager:&impl Manager,target:&Target,policy:&roomit_core::Exclusions,present:bool)->Result<(),String>{
+    let list=manager.list(target.descriptor.parent().ok_or(FORMAT)?)?;
     let mut header=false;
     let mut pending=None;
     let mut count=0;
-    for line in list.lines().map(str::trim) {
-        if line=="Available Android Virtual Devices:" {header=true;continue;}
-        if line.contains("could not be loaded") || line.starts_with("Error:"){return Err(INVALID.into())}
-        if let Some(name)=line.strip_prefix("Name:"){
-            if !header || pending.is_some() || name.trim().is_empty(){return Err(INVALID.into())}
-            pending=Some(name.trim());
-        }
-        if let Some(path)=line.strip_prefix("Path:"){
-            let name=pending.take().ok_or(INVALID)?;
-            let path=Path::new(path.trim());
-            if !path.is_absolute(){return Err(INVALID.into())}
-            let canonical=dunce::canonicalize(path).map_err(|_|INVALID)?;
-            if name.eq_ignore_ascii_case(&target.id) || canonical.starts_with(&target.path) || target.path.starts_with(&canonical) {
-                if name!=target.id || canonical!=target.path || path!=target.path {return Err(INVALID.into())}
-                count+=1;
+    // A broken AVD may still have matching Name and Path fields. Never count it.
+    let lines=|| list.split(['\r','\n']).map(|s|s.trim_start_matches('\u{feff}').trim());
+    if lines().any(|s|s.starts_with("Error:") || s.contains("could not be loaded")) {
+        return Err(if lines().any(|s|s.starts_with("Error: Missing system image")) {IMAGE} else {UNLOADED}.into());
+    }
+    for line in lines() {
+        // Split only once so drive letters and colons in paths survive.
+        let Some((label,value))=line.split_once(':') else {continue};
+        let value=value.trim();
+        match label.trim() {
+            "Available Android Virtual Devices" => {
+                if header || !value.is_empty(){return Err(FORMAT.into())}
+                header=true;
             }
+            "Name" => {
+                if !header || pending.is_some() || value.is_empty(){return Err(FORMAT.into())}
+                pending=Some(value);
+            }
+            "Path" => {
+                let name=pending.take().ok_or(FORMAT)?;
+                let path=Path::new(value);
+                // Accept equivalent native spelling only after rejecting redirections,
+                // parent traversal and excluded ancestors. Keep the ID case-sensitive.
+                if !crate::disk_usage::directory(path,policy,&mut 0){return Err(INACCESSIBLE.into())}
+                let canonical=dunce::canonicalize(path).map_err(|_|INACCESSIBLE)?;
+                if name.eq_ignore_ascii_case(&target.id) {
+                    if name!=target.id {return Err(ID.into())}
+                    if canonical!=target.path {return Err(PATH.into())}
+                    count+=1;
+                } else if canonical.starts_with(&target.path) || target.path.starts_with(&canonical) {
+                    return Err(DUPLICATE.into());
+                }
+            }
+            _ => {}
         }
     }
-    if !header || pending.is_some() || count!=usize::from(present){return Err(INVALID.into())}
+    if !header || pending.is_some(){return Err(FORMAT.into())}
+    if count>1{return Err(DUPLICATE.into())}
+    if count!=usize::from(present){return Err(ID.into())}
     if !present && [&target.descriptor,&target.path].iter().any(|p|
         !fs::symlink_metadata(p).is_err_and(|e|e.kind()==std::io::ErrorKind::NotFound)){
-        return Err(INVALID.into())
+        return Err(PATH.into())
     }
     Ok(())
 }

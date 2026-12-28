@@ -29,6 +29,9 @@
 .device-impact p,.device-impact h2 {margin:0 0 12px}
 .device-impact {max-height:90vh;overflow:auto}
 .device-impact ul {padding-inline-start:20px;margin:6px 0 14px}
+.device-impact .device-checks {padding:0;list-style:none}
+.device-checks li {display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid var(--line)}
+.device-checks strong {flex:none}
 .device-impact label {display:flex;align-items:flex-start;gap:8px}
 .device-impact input {flex:none}
 .device-impact .device-actions {justify-content:flex-end;margin-top:16px}

@@ -192,16 +192,31 @@ fn snapshot(target:&Target,base:&Path,policy:&Exclusions)->Result<Snapshot,Strin
     Ok(Snapshot{entries,descriptor:index,config,bytes,allocated,snapshots})
 }
 
-fn validate(target:&Target,policy:&Exclusions,manager:&impl sdk::Manager,check_idle:&impl Fn()->Result<(),String>)->Result<Snapshot,String>{
-    check_idle()?;
-    let base=target.descriptor.parent().ok_or(UNSAFE)?;
-    let home=crate::computer::user_home().ok_or(UNSAFE)?;
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all="camelCase")]
+enum Check { Device, Tools, Idle, Registration, Files, Listing, Recheck, Approval }
+
+#[derive(Serialize, Debug)]
+pub(crate) struct ReviewFailure { stage: Check, message: String }
+
+impl Check {
+    fn failed(self, message:impl Into<String>) -> ReviewFailure {
+        ReviewFailure { stage:self, message:message.into() }
+    }
+}
+
+fn validate(target:&Target,policy:&Exclusions,manager:&impl sdk::Manager,check_idle:&impl Fn()->Result<(),String>)->Result<Snapshot,ReviewFailure>{
+    check_idle().map_err(|e|Check::Idle.failed(e))?;
+    let base=target.descriptor.parent().ok_or_else(||Check::Registration.failed(UNSAFE))?;
+    let home=crate::computer::user_home().ok_or_else(||Check::Registration.failed(UNSAFE))?;
     let guard=crate::locations::Policy{home:&home,excluded:policy};
-    if guard.resolve(base)?!=base || guard.resolve(&target.path)?!=target.path {return Err(PROTECTED.into())}
-    ensure_unique(target,policy)?;
-    let reviewed=snapshot(target,base,policy)?;
-    sdk::verify(manager,target,true)?;
-    check_idle()?;
+    if guard.resolve(base).as_deref()!=Ok(base) || guard.resolve(&target.path).as_ref()!=Ok(&target.path) {
+        return Err(Check::Registration.failed(PROTECTED))
+    }
+    ensure_unique(target,policy).map_err(|e|Check::Registration.failed(e))?;
+    let reviewed=snapshot(target,base,policy).map_err(|e|Check::Files.failed(e))?;
+    sdk::verify(manager,target,policy,true).map_err(|e|Check::Listing.failed(e))?;
+    check_idle().map_err(|e|Check::Recheck.failed(e))?;
     Ok(reviewed)
 }
 
@@ -230,7 +245,7 @@ const UNVERIFIED:&str="The SDK could not confirm complete removal. Check the reg
 fn remove_confirmed(target:&Target,approved:&Snapshot,policy:&Exclusions,manager:&impl sdk::Manager,
     check_idle:impl Fn()->Result<(),String>,issued:Instant)->Result<(),String>{
     let base=target.descriptor.parent().ok_or(UNSAFE)?;
-    if &validate(target,policy,manager,&check_idle)?!=approved {return Err(CHANGED.into())}
+    if &validate(target,policy,manager,&check_idle).map_err(|e|e.message)?!=approved {return Err(CHANGED.into())}
     // The SDK list can take several seconds. Check the actual pair again
     // after listing and before handing the ID to the SDK.
     ensure_unique(target,policy)?;
@@ -238,7 +253,7 @@ fn remove_confirmed(target:&Target,approved:&Snapshot,policy:&Exclusions,manager
     check_idle()?;
     if issued.elapsed()>=Duration::from_secs(120){return Err(CHANGED.into())}
     let result=manager.delete(base,&target.id);
-    let verified=sdk::verify(manager,target,false);
+    let verified=sdk::verify(manager,target,policy,false);
     if result.is_err() || verified.is_err(){return Err(UNVERIFIED.into())}
     Ok(())
 }
@@ -257,26 +272,28 @@ pub(crate) struct Preview {
 #[tauri::command]
 pub(crate) async fn preview_avd_removal(
     id:String,state:tauri::State<'_,ScanRegistry>,store:tauri::State<'_,ExclusionStore>,
-)->Result<Preview,String>{
-    let lease=state.begin("avd-preview".into())?;
+)->Result<Preview,ReviewFailure>{
+    let lease=state.begin("avd-preview".into()).map_err(|e|Check::Device.failed(e))?;
     let store=store.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
         let _lease=lease;
         let target={
-            let mut registry=catalog()?;
+            let mut registry=catalog().map_err(|e|Check::Device.failed(e))?;
             registry.preview=None;
-            registry.devices.get(&id).cloned().ok_or(UNSAFE)?
+            registry.devices.get(&id).cloned().ok_or_else(||Check::Device.failed(UNSAFE))?
         };
-        let manager=sdk::Sdk::installed(&crate::computer::user_home().ok_or(UNSAFE)?)?;
-        let snapshot=validate(&target,&crate::scan_policy(&store)?,&manager,&idle)?;
+        let policy=crate::scan_policy(&store).map_err(|e|Check::Device.failed(e))?;
+        let home=crate::computer::user_home().ok_or_else(||Check::Device.failed(UNSAFE))?;
+        let manager=sdk::Sdk::installed(&home).map_err(|e|Check::Tools.failed(e))?;
+        let snapshot=validate(&target,&policy,&manager,&idle)?;
         let mut secret=[0u8;24];
-        getrandom::fill(&mut secret).map_err(|_|CHANGED)?;
+        getrandom::fill(&mut secret).map_err(|_|Check::Approval.failed(CHANGED))?;
         let token=secret.iter().map(|n|format!("{n:02x}")).collect::<String>();
         let disk=Usage{logical:snapshot.bytes.to_string(),allocated:snapshot.allocated.map(|n|n.to_string()),
             snapshots:snapshot.snapshots.to_string(),partial:false};
-        catalog()?.preview=Some((token.clone(),Instant::now(),target.clone(),snapshot,manager));
+        catalog().map_err(|e|Check::Approval.failed(e))?.preview=Some((token.clone(),Instant::now(),target.clone(),snapshot,manager));
         Ok(Preview{token,disk,avd_id:target.id,name:target.name,descriptor:target.descriptor,path:target.path})
-    }).await.map_err(|_|"Could not review AVD removal.".to_owned())?
+    }).await.map_err(|_|Check::Device.failed("Could not review AVD removal."))?
 }
 
 #[tauri::command]
@@ -420,6 +437,43 @@ mod tests {
         remove_confirmed(&target,&approved,&policy,&sdk,||Ok(()),Instant::now()).unwrap();
         assert!(sdk.deleted.get());
         assert_eq!(sdk.lists.get(),3);
+    }
+
+    #[test]
+    fn blocked_checks_identify_the_exact_stage_and_do_not_delete() {
+        let (_temp,target,policy)=fixture();
+        let mut sdk=FixtureSdk::new(&target);
+        let blocked=validate(&target,&policy,&sdk,&||Err(BUSY.into())).err().unwrap();
+        assert_eq!(blocked.stage,Check::Idle);
+        assert_eq!(sdk.lists.get(),0);
+        let header="Available Android Virtual Devices:";
+        for (text,reason) in [
+            (format!("{header}\nThe following Android Virtual Devices could not be loaded:\nName: Phone\nPath: {}\nError: Missing system image android-36/google_apis/arm64-v8a.",target.path.display()),"missing system image"),
+            (format!("{header}\nName: Phone\nPath: {}",target.path.parent().unwrap().display()),"path differs"),
+            (format!("{header}\nName: Phone\n"),"unexpected"),
+            (header.to_owned(),"exact AVD ID"),
+            (format!("{}Name: Phone\nPath: {}",sdk.listed,target.path.display()),"Multiple SDK"),
+        ] {
+            sdk.listed=text;
+            let failure=validate(&target,&policy,&sdk,&||Ok(())).err().unwrap();
+            assert_eq!(failure.stage,Check::Listing);
+            assert!(failure.message.contains(reason), "{}",failure.message);
+        }
+        assert!(!sdk.deleted.get());
+    }
+
+    #[test]
+    fn sdk_parses_console_progress_and_rejects_unverified_paths() {
+        let (_temp,target,policy)=fixture();
+        let mut sdk=FixtureSdk::new(&target);
+        let data=target.path.display();
+        sdk.listed=format!("\u{feff}Loading...\rAvailable Android Virtual Devices:\r\n Name : Phone\r\n Path : {data}\r\n");
+        assert!(validate(&target,&policy,&sdk,&||Ok(())).is_ok());
+        sdk.listed=format!("Available Android Virtual Devices:\n Name: Phone\n Path: {data}/../Phone.avd\n");
+        assert!(validate(&target,&policy,&sdk,&||Ok(())).is_err());
+        sdk.listed=format!("Available Android Virtual Devices:\n Name: Phone\n Path: {data}\n Name: Alias\n Path: {data}\n");
+        assert!(validate(&target,&policy,&sdk,&||Ok(())).is_err());
+        assert!(!sdk.deleted.get());
     }
 
     #[test]

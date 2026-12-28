@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {matchDevices,totalAllocated,savedAvdLocations} from "../src/device-model.ts";
+import {matchDevices,totalAllocated,savedAvdLocations,reviewChecks} from "../src/device-model.ts";
+import {deviceCopy} from "../src/locales/en-devices.ts";
+
+test("AVD review shows the blocking check without claiming later checks passed",()=>{
+  const checks=reviewChecks("listing");
+  assert.deepEqual(checks.map(c=>c.stage),Object.keys(deviceCopy.checks));
+  assert.deepEqual(checks.map(c=>c.status),["passed","passed","passed","passed","passed","failed","pending","pending"]);
+  assert.ok(reviewChecks("unknown").every(c=>c.status==="pending"));
+  assert.ok(reviewChecks().every(c=>c.status==="passed"));
+});
 
 const devices=[{id:"phone"},{id:"tablet",booted:true}];
 const processes=[

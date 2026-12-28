@@ -1,5 +1,15 @@
 import type { GpuReading, ProcessRow } from "./workspace-model";
 
+// Keep this order aligned with the native preview. An unrecognized error
+// cannot prove that any checks were completed.
+const reviewStages=["device","tools","idle","registration","files","listing","recheck","approval"] as const;
+export function reviewChecks(failed?:string) {
+  const stop=failed===undefined ? reviewStages.length : reviewStages.findIndex(stage=>stage===failed);
+  return reviewStages.map((stage,index)=>({
+    stage, status:index<stop ? "passed" as const : index===stop ? "failed" as const : "pending" as const,
+  }));
+}
+
 export interface DeviceUsage {
   logical:string;
   allocated:string|null;

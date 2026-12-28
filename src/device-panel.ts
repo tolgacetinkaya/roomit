@@ -1,6 +1,6 @@
 import {Channel,invoke,isTauri} from "@tauri-apps/api/core";
 import {open} from "@tauri-apps/plugin-dialog";
-import {matchDevices,totalAllocated,savedAvdLocations} from "./device-model";
+import {matchDevices,totalAllocated,savedAvdLocations,reviewChecks} from "./device-model";
 import type {DeviceInventory,DeviceSample,DeviceUsage,VirtualDevice} from "./device-model";
 import {deviceCopy as copy} from "./locales/en-devices";
 import {ideCopy as common} from "./locales/en-ide";
@@ -38,6 +38,16 @@ function metric(label:string){
 }
 
 type RemovalPreview={token:string;name:string;avdId:string;path:string;descriptor:string;disk:DeviceUsage};
+
+function verificationList(failed?:string){
+  const list=node("ul","","device-checks");
+  for(const {stage,status} of reviewChecks(failed)){
+    const row=node("li");
+    row.append(node("span",copy.checks[stage]),node("strong",copy.checkStatus[status],status==="failed"?"warning":"hint"));
+    list.append(row);
+  }
+  return list;
+}
 
 function deviceRow(device:VirtualDevice,reviewAvd:(id:string)=>void){
   const details=node("details","","ide-group device-row");
@@ -132,12 +142,10 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
       consent.append(check,copy.acknowledge);
       const buttons=node("div","","device-actions");
       buttons.append(cancel,confirm);
-      const checks=node("ul");
-      for(const item of copy.checks)checks.append(node("li",item));
       const impact=node("div","","device-loss");
       impact.append(node("strong",copy.warning+" · "+name),node("p",copy.loss));
       preview.replaceChildren(node("h2",copy.review),node("strong",name),node("p",copy.sdkId+" · "+avdId,"hint"),
-        node("strong",copy.verified),checks,
+        node("strong",copy.verified),verificationList(),
         node("strong",copy.registration),node("p",descriptor,"hint"),
         node("strong",copy.folder),node("p",path,"hint"),
         node("p",[copy.disk+" · "+allocation(disk),copy.logical+" · "+formatBytes(disk.logical),
@@ -157,7 +165,24 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
       removed=await invoke<boolean>("confirm_avd_removal",{token:target.token});
       message.textContent=removed?copy.removed:common.cancelled;
     }catch(error){
-      failed=String(error);
+      if(!attemptedRemoval && error && typeof error==="object" && "stage" in error &&
+          typeof error.stage==="string" && "message" in error && typeof error.message==="string"){
+        failed=error.message;
+        if(element.getClientRects().length){
+          const device=report?.devices.find(item=>item.id===id);
+          const close=node("button",copy.close,"secondary");
+          close.type="button";
+          close.autofocus=true;
+          preview.replaceChildren(node("h2",copy.blocked),node("strong",device?.name??""),
+            node("p",copy.sdkId+" · "+(device?.avdId??copy.unavailable),"hint"),
+            node("p",failed,"warning"),verificationList(error.stage),node("p",copy.noChanges,"hint"),close);
+          await new Promise<void>(resolve=>{
+            preview.onclose=()=>resolve();
+            close.onclick=()=>preview.close();
+            preview.showModal();
+          });
+        }
+      } else failed=String(error);
       message.textContent=failed;
       message.scrollIntoView({block:"nearest"});
     }finally{
