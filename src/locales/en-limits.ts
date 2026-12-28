@@ -10,7 +10,7 @@ export const limitsCopy={
   low:"Low Codex allowance", stale:"Out of date · last known values",update:"Last checked",
   cliUnknown:"CLI not checked",cliFound:"CLI binary found",cliMissing:"CLI not located",desktop:"Desktop",
   cliEvidence:"A native Codex CLI binary was found. Check Limits to verify that it can start and read your usage.",
-  cliScope:"Running processes, command shortcuts and data folders alone cannot confirm a usable CLI.",
+  cliScope:"Roomit checks known installations and app bundles. A custom PATH entry, shell shortcut or running app alone cannot confirm a usable CLI.",
   missing_cli:"Roomit could not locate a native Codex CLI in supported installation folders. Check your CLI installation and refresh.",
   sign_in:"The Codex CLI requires sign-in. Sign in to Codex and refresh.",
   launch:"The Codex CLI was found but could not start. Check its permissions or reinstall it.",

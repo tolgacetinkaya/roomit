@@ -48,10 +48,21 @@ published to the Mac feed; a Git push or Windows-only release is not an update.
   Expand any partial result to inspect skipped links or read errors.
 - Check **Show in folder** in Finder. In **Large items** and **Scan details**,
   look for the last scan time even if files changed after the scan.
-- In **Live resources**, check **Limits** with a signed-in Codex CLI. Missing
-  or expired measurements should be identified.
+- Compare **Allocated on disk** and **Logical size** for a folder containing
+  a sparse image. Check the counts under **Read errors** on a partial scan.
+  Pre-0.5.5 results need a rescan for allocation. Skip protected folders if
+  you do not intend to share them with Roomit.
+- Launch Roomit from Applications and compare the CLI status under **My tools**
+  with **Live resources → Limits**. Try a signed-in CLI and a desktop-only
+  installation. Discovery checks known native installs including user app
+  bundles, Homebrew, NVM, Volta and Bun. Shell aliases, scripts and arbitrary
+  PATH entries do not authorize launching a binary. A running desktop app
+  alone cannot confirm CLI access. Check for a timestamp or a specific error.
 - If Android SDK Command-line Tools and a JDK are installed, preview an idle
-  test AVD and cancel. Do not confirm deletion. Apple simulators are read-only.
+  test AVD and cancel. For a blocked preview, record the failed checkpoint
+  and SDK message without private paths. An unloaded AVD can still appear
+  in SDK output with a matching ID and path. Keep removal blocked in that
+  case. Do not confirm deletion. Apple simulators are read-only.
 - Minimize the main window, then choose **Roomit → Check for Updates…** next
   to the Apple menu. The window should return and show either the installed
   version or an available update with **Review update…**.

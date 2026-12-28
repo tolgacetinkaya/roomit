@@ -551,3 +551,41 @@ partial sizes, hardlink identity, same-size files with different contents,
 exclusions, changed files and cancellation. A production Edge fixture checked
 the eight category reveal actions on the two cards, Claude project subtotals,
 growth display and explicit verification. Physical macOS testing is pending.
+
+## 0.5.5 local storage profile
+
+Use a disposable fixture for a real filesystem walk with the selected-folder
+sink, the SQLite index and a counted first page. The default creates 100
+folders of 100 files each (1 KiB per file). Set `ROOMIT_PROFILE_FOLDERS` to
+scale the fixture up to 10,000 folders if the temporary disk has room.
+Fixture construction and teardown are outside the measurements.
+
+```sh
+cargo test --locked -p roomit --lib profile_storage_scan -- --ignored --nocapture
+cargo test --locked -p roomit --lib large_catalog_keeps_pages_small -- --nocapture
+```
+
+On Windows in the debug test profile, the 10,100-entry fixture gave the
+following results. The baseline used the same benchmark added to the
+0.5.4 source. Each row summarizes three walks.
+
+| Build | Walk + index, seconds | Median | First page + count, median |
+| --- | --- | --- | --- |
+| 0.5.4 | 5.06, 5.73, 5.66 | 5.66 s | 37.97 ms |
+| 0.5.5 | 4.60, 5.73, 5.31 | 5.31 s | 35.52 ms |
+
+The separate 100,001-row synthetic index took 3.42 s to write and 104.9 ms
+to count matches and fetch 50 rows. The catalog used 29,880,320 bytes.
+Timings depend on disk, cache and concurrent work. These samples establish
+a local baseline only. They exclude watchers, project Git inspection and
+other postprocessing. Repeat on Apple Silicon before drawing conclusions
+about the M4 Data volume scan.
+
+The Windows sparse fixture checks allocation through a temporary 1 GiB
+logical file with only its final 4096 bytes written. The local filesystem
+reported 65,536 allocated bytes. The test uses a range because extent sizes
+vary. Run it on a Windows volume that supports sparse files.
+
+```sh
+cargo test --locked -p roomit-core --test inspection sparse_image_measures -- --ignored --nocapture
+```

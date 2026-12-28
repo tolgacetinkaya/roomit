@@ -41,10 +41,32 @@ Files are not deterministically ordered by the filesystem; completed reports
 are sorted, while partial selection can depend on enumeration order.
 
 `logical_bytes` sums regular file lengths. It does not measure allocation,
-physical uniqueness, or recoverable space. Hardlinks count per path. Folder
+physical uniqueness, or recoverable space. The AI and selected-folder sinks
+count hard links once. Disk and computer logical counts retain each path. Folder
 rows overlap children. `recognized_logical_bytes` is the union of matched
 subtrees/files even if the retained finding list is capped. Byte counters are
 serialized as decimal strings to avoid JavaScript u64 precision loss.
+
+### File allocation and coverage
+
+The scanner uses the existing file metadata on Unix (512 bytes per reported
+block). On Windows a single file handle supplies identity and allocation,
+including compressed or sparse extents. A scan retains identities only for
+files with multiple links. Allocated totals charge a file once, to its first
+observed path. APFS clones and other shared blocks can still overlap.
+A sum of reported blocks cannot predict reclaimed space.
+
+A missing file allocation invalidates its folder's allocated total. Scan
+details can show a lower bound from the remaining measurements and a missing
+file count. Unreadable subtrees and skipped links separately mark coverage
+partial. The SQLite index stores the exact allocation with each measured
+row. Readers select NULL for pre-0.5.5 indexes. They never touch live files
+to fill a gap in an old snapshot. Charts, filters and growth use logical bytes.
+
+Permission, missing-entry, unavailable-location and other read error counts
+come from the scan before sampling the log. A denial alone does not identify
+which macOS privacy policy or file permission caused it. Old reports retain
+their aggregate and show unclassified errors.
 
 Links/reparse points and special files are skipped. Root links are rejected;
 queued directories are checked again before opening. Nested failures are
