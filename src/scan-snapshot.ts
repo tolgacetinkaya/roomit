@@ -33,10 +33,10 @@ export function scanSnapshot(report:InspectionReport, model:ReturnType<typeof sc
     cell.append(label,node("dd",value));
     cards.append(cell);
   }
-  const allocation=details ? report.stats.totalAllocatedBytes : model.allocatedBytes;
+  const allocation=details ? report.stats.totalAllocatedBytes ?? report.stats.knownAllocatedBytes : model.allocatedBytes;
   const missingAllocation=report.stats.allocationUnavailable ?? 0;
   metric("disk",details?copy.allocated:copy.aiAllocated,
-    model.missing ? copy.unavailable : measuredSize(allocation,!partial));
+    model.missing ? copy.unavailable : measuredSize(allocation,!partial && !missingAllocation));
   metric("file",details?copy.measured:copy.aiSize,model.missing ? copy.unavailable : measuredSize(bytes,!partial));
   metric("ai",copy.toolCount,model.missing ? copy.unknown : formatCount(model.toolCount));
   metric("clock",copy.duration,durationText(report.scanDurationMs)||copy.unknown);
@@ -47,7 +47,9 @@ export function scanSnapshot(report:InspectionReport, model:ReturnType<typeof sc
   const info=node("div","","scan-facts");
   const when=node("time",snapshotDate(report.scannedAtMs));
   const status=state==="completed" && partial ? "partial" : state;
-  info.append(chip(partial?"warning":"check",copy.state[status],partial),when);
+  const incomplete=partial || missingAllocation>0;
+  info.append(chip(incomplete?"warning":"check",status==="completed" && missingAllocation ? copy.logicalComplete : copy.state[status],incomplete),when);
+  if(missingAllocation)info.append(chip("warning",copy.missingBlocks(formatCount(missingAllocation)),true));
   if(details) {
     info.append(chip("file",formatCount(report.stats.filesScanned)+" "+copy.files.toLowerCase()),
       chip("folder",formatCount(report.stats.directoriesScanned)+" "+copy.folders.toLowerCase()));

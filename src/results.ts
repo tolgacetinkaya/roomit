@@ -298,7 +298,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
     const total=node("div","","overview-total");
     const complete=scanState(report)==="completed";
     total.append(node("h3",coverageCopy.measured),node("strong",sizeLabel(report.stats.totalLogicalBytes,complete),"coverage-size"),
-      node("p",diskLabel(report.stats.totalAllocatedBytes,complete),"hint"),
+      node("p",diskLabel(report.stats.totalAllocatedBytes ?? report.stats.knownAllocatedBytes,complete && !report.stats.allocationUnavailable),"hint"),
       node("p",`${coverageCopy.files} · ${formatCount(report.stats.filesScanned)}`,"hint"));
     if(report.stats.recognizedLogicalBytes!==report.stats.totalLogicalBytes)total.append(node("p",`${coverageCopy.recognized} · ${sizeLabel(report.stats.recognizedLogicalBytes,complete)}`,"hint"));
     const chart=node("div","","storage-profile");chart.append(node("h3",coverageCopy.categories));

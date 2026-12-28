@@ -437,9 +437,7 @@ impl<F: FnMut(&ScanProgress)> Scanner<'_, F> {
                         }
                         Err(_) => (None, None),
                     };
-                    let stats = &mut self.report.stats;
-                    if contribution.is_none() { stats.allocation_unavailable += 1; }
-                    stats.total_allocated_bytes = allocation_sum(stats.total_allocated_bytes, contribution);
+                    self.report.stats.record_allocation(contribution);
                     frame.allocated = allocation_sum(frame.allocated, contribution);
                     let bytes = metadata.len();
                     self.report.stats.files_scanned += 1;

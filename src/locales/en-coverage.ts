@@ -6,6 +6,8 @@ export const coverageCopy = {
   onDisk: (size:string)=>size+" on disk",
   diskUnavailable: "Allocation unavailable",
   logical: (size:string)=>size+" logical",
+  logicalComplete: "Logical size complete",
+  missingBlocks: (count:string)=>"Missing allocation · "+count+(count==="1"?" file":" files"),
   allocationMissing: (count:string)=>"Disk allocation unavailable for "+count+(count==="1"?" file":" files")+" in this scan.",
   allocationLegacy: "Rescan to measure disk allocation.",
   errorTypes: {
@@ -45,7 +47,7 @@ export const coverageCopy = {
   method: "How sizes are calculated",
   partialNotice: "Sizes are partial. Scan details explains what affected the total.",
   logicalBasis: "Charts, filters and sorting use logical size.",
-  sizes: "Logical size is the length of a file. Allocated space counts disk blocks reported by the filesystem. Sparse files can use fewer blocks than their length suggests. Current scans count files with multiple hard links once. Different files can share blocks, so allocation cannot predict how much space you can recover.",
+  sizes: "Logical size is the length of a file. Allocated space counts disk blocks reported by the filesystem. Sparse files can use fewer blocks than their length suggests. Allocated totals count each hard-linked file once per scan. Different files can share blocks, so allocation cannot predict how much space you can recover.",
   state: { completed:"Complete",partial:"Partial",cancelled:"Cancelled",limited:"Limited" },
   duration: "Duration",
   unknown: "Unknown",

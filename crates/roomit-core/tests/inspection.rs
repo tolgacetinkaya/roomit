@@ -495,3 +495,27 @@ fn read_error_counts_do_not_depend_on_log_samples() {
     assert_eq!((counts.not_found, counts.permission_denied, counts.unavailable, counts.other), (8, 1, 1, 1));
     assert_eq!(report.stats.errors, 11);
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires a Windows filesystem supporting sparse files"]
+fn sparse_image_measures_allocated_extents_instead_of_virtual_capacity() {
+    use std::io::{Seek, SeekFrom, Write};
+    let tmp = tempdir().unwrap();
+    let image = tmp.path().join("test.raw");
+    fs::File::create(&image).unwrap();
+    let fsutil = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/fsutil.exe");
+    assert!(std::process::Command::new(fsutil).args(["sparse", "setflag"]).arg(&image).status().unwrap().success());
+    let capacity = 1024 * 1024 * 1024;
+    let mut handle = fs::File::options().write(true).open(&image).unwrap();
+    handle.seek(SeekFrom::Start(capacity - 4096)).unwrap();
+    handle.write_all(&[1; 4096]).unwrap();
+    handle.sync_all().unwrap();
+    drop(handle);
+    let report = inspect_workspace(tmp.path()).unwrap();
+    let allocated = report.stats.total_allocated_bytes.unwrap();
+    println!("Sparse fixture: logical={capacity} allocated={allocated}");
+    assert_eq!(report.stats.total_logical_bytes, capacity);
+    assert!((4096..capacity).contains(&allocated));
+    assert_eq!(report.largest_entries[0].allocated_bytes, Some(allocated));
+}

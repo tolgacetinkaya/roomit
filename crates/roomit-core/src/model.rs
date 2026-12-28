@@ -105,6 +105,28 @@ pub struct ReadErrors {
 }
 
 impl ScanStats {
+    pub(crate) fn record_allocation(&mut self, disk: Option<u64>) {
+        // Keep the lower bound separate so older readers cannot label it as a total.
+        if self.allocation_unavailable == 0 {
+            if let Some(bytes) = disk {
+                self.total_allocated_bytes = self.total_allocated_bytes.and_then(|sum| sum.checked_add(bytes));
+                return;
+            }
+            if self.files_scanned != 0 { self.known_allocated_bytes = self.total_allocated_bytes; }
+            self.total_allocated_bytes = None;
+        }
+        if let Some(bytes) = disk {
+            let previous = if self.files_scanned == self.allocation_unavailable {
+                Some(0)
+            } else {
+                self.known_allocated_bytes
+            };
+            self.known_allocated_bytes = previous.and_then(|sum| sum.checked_add(bytes));
+        } else {
+            self.allocation_unavailable += 1;
+        }
+    }
+
     pub fn record_read_error(&mut self, kind: std::io::ErrorKind) {
         use std::io::ErrorKind::*;
         self.errors += 1;
@@ -137,6 +159,9 @@ pub struct ScanStats {
     /// Allocated blocks for measured files only. Older scans have no allocation data.
     #[serde(default, with = "optional_bytes")]
     pub total_allocated_bytes: Option<u64>,
+    #[serde(default, with = "optional_bytes")]
+    pub known_allocated_bytes: Option<u64>,
+
     pub projects_found: u64,
     pub findings_found: u64,
     /// Sum of regular file lengths, counting each encountered directory entry.
@@ -219,5 +244,28 @@ mod optional_bytes {
         Option::<String>::deserialize(deserializer)?
             .map(|s| s.parse().map_err(serde::de::Error::custom))
             .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_allocation_never_counts_as_zero_or_masks_the_known_subtotal() {
+        for values in [[None, Some(5), Some(6)], [Some(5), None, Some(6)], [Some(6), Some(5), None]] {
+            let mut stats = ScanStats { total_allocated_bytes: Some(0), ..Default::default() };
+            for allocation in values {
+                stats.record_allocation(allocation);
+                stats.files_scanned += 1;
+            }
+            assert_eq!(stats.total_allocated_bytes, None);
+            assert_eq!(stats.known_allocated_bytes, Some(11));
+            assert_eq!(stats.allocation_unavailable, 1);
+        }
+        let mut stats = ScanStats { total_allocated_bytes: Some(0), ..Default::default() };
+        stats.record_allocation(None);
+        assert_eq!(stats.known_allocated_bytes, None);
+        assert_eq!(stats.total_allocated_bytes, None);
     }
 }

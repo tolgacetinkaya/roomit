@@ -35,8 +35,9 @@ export interface ScanStats {
   findingsFound: number;
   totalLogicalBytes: string;
   totalAllocatedBytes?: string | null;
+  knownAllocatedBytes?: string | null;
   allocationUnavailable?: number;
-  readErrors?: { permissionDenied:number; notFound:number; unavailable:number; other:number };
+  readErrors?: { permissionDenied:number; notFound:number; unavailable:number; other:number } | null;
   recognizedLogicalBytes: string;
 }
 export interface ScanProgress { stats: ScanStats; currentPath: string; finished: boolean; rootIndex: number; rootCount: number }
