@@ -26,6 +26,7 @@ import {historyCopy} from "./locales/en-history";
 import {usagePanel} from "./usage-panel";
 import {usageCopy} from "./locales/en-usage";
 import {limitsPanel} from "./limits-panel";
+import {codexDiscovery} from "./limits-model";
 import {limitsCopy} from "./locales/en-limits";
 import {macTelemetry,telemetryCopy} from "./locales/en-telemetry";
 import "./resources.css";
@@ -44,8 +45,8 @@ import {icon} from "./icons";
 import {dockerCopy} from "./locales/en-docker";
 import type {ProcessTableState} from "./process-table";
 export type WorkspaceView="control"|"tools"|"activity";
-interface InstalledTool {id:string;name:string;kind:string;installations:string[];dataPaths:string[];evidence:string[];sharesCodexStorage?:boolean}
-interface Inventory {tools:InstalledTool[];supportedCount:number;warnings:string[]}
+interface InstalledTool {id:string;name:string;kind:string;installations:string[];dataPaths:string[];evidence:string[];desktopDetected?:boolean;sharesCodexStorage?:boolean}
+interface Inventory {codexCli?:string|null;tools:InstalledTool[];supportedCount:number;warnings:string[]}
 interface Snapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;memoryTotal:string;memoryAvailable?:string;memoryInstalled?:string|null;processes:ProcessRow[];appGpu?:{appId:string;reading:GpuReading}[];networks:NetworkRow[];gpuStatus:string;gpuAi?:GpuReading;gpuTools?:{toolId:string;reading:GpuReading}[];appNetworkStatus:string;gpuSharedBytes?:string|null}
 const el=(tag:string,text="",cls=""):HTMLElement=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 const percent=(n:number|null)=>n===null?"Measuring…":`${n.toLocaleString("en-US",{maximumFractionDigits:1})}%`;
@@ -219,7 +220,8 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       card.classList.toggle("is-running",isRunning);
       const disclosure=document.createElement("details");disclosure.className="tool-disclosure";disclosure.open=expanded.has(tool.id);
       const heading=el("summary","","installed-tool-heading");
-      const copy=el("span","","tool-identity");copy.append(el("strong",tool.name),el("small",tool.kind));
+      const kind=tool.id==="codex"?codexDiscovery(inventory?.codexCli,!!tool.desktopDetected):tool.kind;
+      const copy=el("span","","tool-identity");copy.append(el("strong",tool.name),el("small",kind));
       const badge=el("span",isRunning?"Running now":state==="paused"?"Paused":state==="unavailable"?"Status unavailable":state==="waiting"?"Checking status":tool.evidence.length||tool.installations.length?"Detected":"Data only",isRunning?"tool-state running-state":"tool-state data-only");
       badge.title=isRunning?"A process is running on this device. This does not necessarily mean an AI request is being processed.":"Installation evidence and live running status are separate.";heading.append(toolLogo(tool.id),copy,badge);
       const usage=el("p","","tool-live");usage.dataset.toolUsage=tool.id;
@@ -229,6 +231,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       body.append(el("h3",controlCopy.live),usage,gpu);
       if(current==="control")continue;
       const details=document.createElement("details");details.className="tool-evidence";details.open=opened.has(tool.id);const summary=document.createElement("summary");summary.textContent="Discovery evidence and locations";details.append(summary);
+      if(tool.id==="codex")details.append(el("p",inventory?.codexCli?limitsCopy.cliEvidence:limitsCopy.cliScope,"hint"));
       for(const evidence of tool.evidence)details.append(el("p",evidence,"hint"));
       if(!tool.evidence.length&&!tool.installations.length)details.append(el("p","A data folder is not proof of installation. It may remain from a previous installation.","hint"));
       const paths=[...new Set([...tool.installations,...tool.dataPaths])];

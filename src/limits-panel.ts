@@ -1,7 +1,7 @@
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {node} from "./usage-panel";
 import {limitsCopy as copy} from "./locales/en-limits";
-import {countdown,limitState,refreshMs,type Limits} from "./limits-model";
+import {countdown,limitState,refreshMs,limitsError,type Limits} from "./limits-model";
 import "./limits-panel.css";
 
 const preference="roomit.codex.lowAllowance.v1";
@@ -75,7 +75,7 @@ export function limitsPanel(host:HTMLElement) {
       if(!result.buckets.length)throw "no_windows";
       data=result;error="";
     }catch(reason) {
-      error=reason==="missing_cli"||reason==="timeout"||reason==="no_windows"?copy[reason]:copy.unavailable;
+      error=limitsError(reason);
     }finally{busy=false;draw();}
   }
   function tick() {

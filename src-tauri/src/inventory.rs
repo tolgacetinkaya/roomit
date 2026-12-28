@@ -1,3 +1,4 @@
+pub(crate) mod codex;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
@@ -17,10 +18,11 @@ pub(crate) struct InstalledTool {
     pub id: String, pub name: String, pub kind: String,
     pub installations: Vec<String>, pub data_paths: Vec<String>, pub evidence: Vec<String>,
     pub shares_codex_storage: bool,
+    pub desktop_detected: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Inventory { pub tools: Vec<InstalledTool>, pub supported_count: usize, pub warnings: Vec<String> }
+pub(crate) struct Inventory { pub tools: Vec<InstalledTool>, pub codex_cli: Option<PathBuf>, pub supported_count: usize, pub warnings: Vec<String> }
 
 fn local(path: &Path) -> bool {
     path.is_absolute() && !path.to_string_lossy().starts_with("\\\\") && !path.to_string_lossy().starts_with("//")
@@ -101,24 +103,30 @@ pub(crate) fn discover() -> Result<Inventory, String> {
     let mut warnings = Vec::new();
     let registrations = registrations(&mut warnings);
     let packaged = store_packages(&home, &mut warnings);
+    let codex_cli=codex::executable(&home);
     let tools = catalog(); let supported_count = tools.len();
     let tools = tools.into_iter().filter_map(|tool| {
         let mut installations: BTreeSet<String> = path_commands(&tool, &paths).into_iter().collect();
         let mut evidence = BTreeSet::new();
         if !installations.is_empty() { evidence.insert("CLI file / PATH".to_string()); }
+        let mut desktop_detected = false;
+        if tool.id=="codex" && let Some(file)=&codex_cli {
+            installations.insert(file.to_string_lossy().into_owned());
+        }
         for name in &tool.app_names {
             for (display, location) in &registrations {
                 if app_name_matches(display, name) {
+                    desktop_detected=true;
                     evidence.insert(format!("Installation record: {display}"));
                     if let Some(path) = location.as_ref().filter(|p| existing(p)) { installations.insert(path.to_string_lossy().into_owned()); }
                 }
             }
             for path in app_candidates(&home, name) {
-                if existing(&path) { installations.insert(path.to_string_lossy().into_owned()); evidence.insert("Application file".into()); }
+                if existing(&path) { desktop_detected=true; installations.insert(path.to_string_lossy().into_owned()); evidence.insert("Application file".into()); }
             }
         }
         for name in &packaged {
-            if tool.store_prefixes.iter().any(|prefix| name.starts_with(prefix)) { evidence.insert("Windows uygulama paketi".into()); }
+            if tool.store_prefixes.iter().any(|prefix| name.starts_with(prefix)) { desktop_detected=true; evidence.insert("Windows application package".into()); }
         }
         let data_paths: Vec<_> = data_candidates(&tool, &home).into_iter().filter(|p| p.is_dir() && local(p)).map(|p| p.to_string_lossy().into_owned()).collect();
         if installations.is_empty() && evidence.is_empty() && data_paths.is_empty() { return None; }
@@ -126,9 +134,9 @@ pub(crate) fn discover() -> Result<Inventory, String> {
         let shares_codex_storage = tool.id == "chatgpt" && app_candidates(&home, "ChatGPT").iter().any(|path| is_unified_chatgpt(path));
         #[cfg(not(target_os = "macos"))]
         let shares_codex_storage = false;
-        Some(InstalledTool { id: tool.id, name: tool.name, kind: tool.kind, installations: installations.into_iter().collect(), data_paths, evidence: evidence.into_iter().collect(), shares_codex_storage })
+        Some(InstalledTool { desktop_detected, id: tool.id, name: tool.name, kind: tool.kind, installations: installations.into_iter().collect(), data_paths, evidence: evidence.into_iter().collect(), shares_codex_storage })
     }).collect();
-    Ok(Inventory { tools, supported_count, warnings })
+    Ok(Inventory { tools, codex_cli, supported_count, warnings })
 }
 fn app_name_matches(display: &str, name: &str) -> bool {
     let display = display.to_lowercase(); let name = name.to_lowercase();

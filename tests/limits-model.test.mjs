@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {limitState,countdown,expiryMs} from "../src/limits-model.ts";
+import {limitState,countdown,expiryMs,codexDiscovery,limitsError} from "../src/limits-model.ts";
 const now=1_800_000_000_000;
 const data={sampledAtMs:now,buckets:[{id:"codex",
   primary:{usedPercent:80,windowDurationMins:10080,resetsAt:now/1000+600},
@@ -34,4 +34,17 @@ test("missing or invalid usage never appears as a full allowance",()=>{
     const bucket={id:"codex",primary:{usedPercent:value},secondary:null};
     assert.equal(limitState({...data,buckets:[bucket]},now,false).rows[0].remaining,null);
   }
+});
+
+test("Codex desktop presence is independent of native CLI discovery",()=>{
+  assert.equal(codexDiscovery(undefined,false),"CLI not checked");
+  assert.equal(codexDiscovery(null,true),"Desktop · CLI not located");
+  assert.equal(codexDiscovery("/bin/codex",false),"CLI binary found");
+  assert.equal(codexDiscovery("/bin/codex",true),"Desktop · CLI binary found");
+});
+test("CLI failure stages use distinct messages and never echo external errors",()=>{
+  const stages=["missing_cli","sign_in","launch","unsupported","protocol","timeout","no_windows"];
+  assert.equal(new Set(stages.map(limitsError)).size,stages.length);
+  assert.equal(limitsError("private details"),limitsError(null));
+  assert.doesNotMatch(limitsError("private details"),/private/);
 });

@@ -4,7 +4,6 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    path::PathBuf,
     process::{Command, Stdio},
     sync::{atomic::{AtomicBool, Ordering}, mpsc},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -69,31 +68,6 @@ fn extract(result: &Value) -> Result<Limits, &'static str> {
     Ok(Limits { sampled_at_ms, buckets })
 }
 
-fn executable() -> Option<PathBuf> {
-    let mut choices = Vec::new();
-    #[cfg(windows)]
-    if let Some(base) = dirs::config_dir() {
-        let arch = if cfg!(target_arch="aarch64") { ("arm64","aarch64") } else { ("x64","x86_64") };
-        let package = base.join("npm/node_modules/@openai/codex");
-        for root in [package.join(format!("node_modules/@openai/codex-win32-{}", arch.0)), package] {
-            let dir = root.join(format!("vendor/{}-pc-windows-msvc",arch.1));
-            choices.push(dir.join("bin/codex.exe"));
-            choices.push(dir.join("codex/codex.exe"));
-        }
-    }
-    if let Some(home) = crate::computer::user_home() {
-        choices.push(home.join(".local/bin").join(if cfg!(windows) {"codex.exe"} else {"codex"}));
-    }
-    #[cfg(not(windows))]
-    choices.extend(["/opt/homebrew/bin/codex","/usr/local/bin/codex","/Applications/Codex.app/Contents/Resources/codex"].map(PathBuf::from));
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths).filter(|p|p.is_absolute()) {
-            choices.push(dir.join(if cfg!(windows) {"codex.exe"} else {"codex"}));
-        }
-    }
-    choices.into_iter().find(|p|p.is_absolute() && p.is_file())
-}
-
 fn exchange(input: &mut impl Write, mut output: impl BufRead) -> Result<Limits, &'static str> {
     let hello = json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"roomit","title":"Roomit","version":env!("CARGO_PKG_VERSION")}}});
     writeln!(input,"{hello}").and_then(|_|input.flush()).map_err(|_|"protocol")?;
@@ -105,6 +79,12 @@ fn exchange(input: &mut impl Write, mut output: impl BufRead) -> Result<Limits, 
             || !line.ends_with(b"\n") {return Err("protocol");}
         let reply:Value=serde_json::from_slice(&line).map_err(|_|"protocol")?;
         if reply["id"].as_i64()!=Some(expected) || reply.get("method").is_some() {continue;}
+        if expected==2 && !reply["error"].is_null() {
+            let error=&reply["error"];
+            let msg=error["message"].as_str().unwrap_or_default().to_ascii_lowercase();
+            if error["code"].as_i64()==Some(-32601) {return Err("unsupported");}
+            if error["code"].as_i64()==Some(401) || ["not logged in","not signed in","login required","authentication required","requires chatgpt authentication"].iter().any(|s|msg.contains(s)) {return Err("sign_in");}
+        }
         if !reply["error"].is_null() || !reply["result"].is_object() {return Err("unavailable");}
         if expected==2 {return extract(&reply["result"]);}
         let ready = json!({"method":"initialized"});
@@ -116,13 +96,14 @@ fn exchange(input: &mut impl Write, mut output: impl BufRead) -> Result<Limits, 
 }
 
 fn read_once() -> Result<Limits, &'static str> {
-    let mut command=Command::new(executable().ok_or("missing_cli")?);
+    let home=crate::computer::user_home().ok_or("unavailable")?;
+    let mut command=Command::new(crate::inventory::codex::executable(&home).ok_or("missing_cli")?);
     #[cfg(windows)] {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
     let mut child=command.args(["app-server","--listen","stdio://"])
-        .current_dir(crate::computer::user_home().ok_or("unavailable")?)
+        .current_dir(home)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|_|"launch")?;
     let mut input=child.stdin.take().ok_or("launch")?;
@@ -179,6 +160,14 @@ mod tests {
         assert_eq!(limits.buckets[0].primary.as_ref().unwrap().used_percent,Some(0.0));
         assert!(extract(&json!({"rateLimits":null})).is_err());
         assert_eq!(exchange(&mut Vec::new(),b"{\"id\":1,\"error\":{\"message\":\"private\"}}\n".as_slice()).unwrap_err(),"unavailable");
+    }
+
+    #[test]
+    fn codex_errors_do_not_forward_account_data() {
+        for (code, reason) in [(401,"sign_in"),(-32601,"unsupported"),(-1,"unavailable")] {
+            let data=format!("{}\n{}\n",json!({"id":1,"result":{}}),json!({"id":2,"error":{"message":"private","code":code}}));
+            assert_eq!(exchange(&mut Vec::new(), data.as_bytes()).unwrap_err(),reason);
+        }
     }
 
     #[test]

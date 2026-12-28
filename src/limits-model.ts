@@ -1,3 +1,19 @@
+import {limitsCopy as copy} from "./locales/en-limits.ts";
+
+export function codexDiscovery(binary:string|null|undefined,desktop:boolean) {
+  const status=binary===undefined?copy.cliUnknown:binary?copy.cliFound:copy.cliMissing;
+  return desktop?copy.desktop+" · "+status:status;
+}
+
+export function limitsError(reason:unknown) {
+  switch(reason) {
+    case "missing_cli": case "timeout": case "no_windows": case "busy":
+    case "sign_in": case "launch": case "unsupported": case "protocol":
+      return copy[reason];
+    default:return copy.unavailable;
+  }
+}
+
 export type WindowInfo={usedPercent:number|null; windowDurationMins:number|null; resetsAt:number|null};
 export interface Limits {
   sampledAtMs:number;
