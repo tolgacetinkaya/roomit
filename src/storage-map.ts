@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {InspectionReport} from "./report";
+import {diskLabel,showSizes} from "./space-label";
 import {scanSnapshot} from "./scan-snapshot";
 import {coverageCopy} from "./locales/en-coverage";
 import {scanReadout} from "./scan-readout";
@@ -47,7 +48,9 @@ export function storageSummary(groups:GroupedReport|null, report:InspectionRepor
     const counts=document.createElement("span");counts.className="hint";
     counts.textContent=formatCount(model.files)+" "+(model.files===1?copy.oneFile:copy.files);
     if(!(report.scope==="ai" && report.aiToolId))counts.textContent+=" · "+formatCount(model.toolCount)+" "+(model.toolCount===1?copy.tool:copy.tools);
-    const headline=document.createElement("div");headline.className="readout-total";headline.append(size,counts);hero.append(headline);panel.append(scope,hero);
+    const headline=document.createElement("div");headline.className="readout-total";const disk=document.createElement("span");
+    disk.textContent=model.missing ? coverageCopy.diskUnavailable : diskLabel(model.allocatedBytes,model.complete);
+    headline.append(coverageCopy.aiSize,size,disk,counts);hero.append(headline);panel.append(scope,hero);
     if(model.largestTool && !model.missing){
       const leader=document.createElement("p");leader.className="readout-leader";
       const name=document.createElement("strong");name.textContent=model.largestTool.title;
@@ -61,7 +64,7 @@ export function storageSummary(groups:GroupedReport|null, report:InspectionRepor
     }
   }
   const plot=document.createElement("div");plot.className="storage-plot";
-  const label=document.createElement("h3");label.className="readout-label";label.textContent=model.label;
+  const label=document.createElement("h3");label.className="readout-label";label.textContent=model.label+" · "+coverageCopy.measured;
   const bar=document.createElement("div");bar.className="storage-share";bar.title=copy.rulerScale;
   const list=document.createElement("ul");list.className="storage-legend";
   for(const [index,row] of model.rows.entries()){
@@ -179,7 +182,7 @@ export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLEl
             try {
               const entries = await invoke<SizedEntry[]>("map_children", {indexId, path:child.path});
               if (request !== revision || !detail.isConnected) return;
-              child.children = withRemainder(entries.map(e => ({id:e.path, name:pathName(e.path), bytes:e.logicalBytes, complete:e.sizeComplete, path:e.path, directory:e.kind==="directory"})), child);
+              child.children = withRemainder(entries.map(e => ({id:e.path, name:pathName(e.path), bytes:e.logicalBytes, allocatedBytes:e.allocatedBytes, complete:e.sizeComplete, path:e.path, directory:e.kind==="directory"})), child);
             } catch (error) {
               if (request === revision) status.textContent = String(error);
               return;
@@ -191,7 +194,7 @@ export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLEl
         };
       }
       const bytes = document.createElement("strong");
-      bytes.textContent = sizeLabel(child.bytes, child.complete);
+      showSizes(bytes, child.bytes, child.allocatedBytes, child.complete);
       row.append(name, bytes);
       if (child.path) {
         row.dataset.revealOwner = "";
@@ -234,7 +237,7 @@ export function renderStorageMap(tools: ResultGroup[] | null, locations?: HTMLEl
     const label = document.createElement("span");
     label.textContent = node.name;
     const size = document.createElement("strong");
-    size.textContent = sizeLabel(node.bytes, node.complete);
+    showSizes(size, node.bytes, node.allocatedBytes, node.complete);
     row.append(swatch,label);
     if(displayed>0n){
       const part=BigInt(node.bytes);

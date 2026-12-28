@@ -1,11 +1,11 @@
 import type { GroupedReport } from "./groups";
 import { pathName } from "./groups.ts";
 
-export interface MapNode { id: string; name: string; bytes: string; complete: boolean; path?: string; directory?: boolean; children?: MapNode[] }
+export interface MapNode { id: string; name: string; bytes: string; allocatedBytes?: string|null; complete: boolean; path?: string; directory?: boolean; children?: MapNode[] }
 
 export function aiMapTree(groups: Pick<GroupedReport, "ai">): MapNode {
   const children = groups.ai.map(group => {
-    const locations = group.items.map(item => ({id:item.path, name:pathName(item.path), bytes:item.logicalBytes,
+    const locations = group.items.map(item => ({id:item.path, name:pathName(item.path), bytes:item.logicalBytes, allocatedBytes:item.allocatedBytes,
       complete:item.sizeComplete, path:item.path, directory:item.kind === "directory"}));
     let candidates = locations.map(location => ({location, parts:location.path.split(/[/\\]+/).filter(Boolean)}));
     for (let depth = 2; candidates.length > 1; depth++) {
@@ -17,7 +17,7 @@ export function aiMapTree(groups: Pick<GroupedReport, "ai">): MapNode {
       candidates = candidates.filter(({location, parts}) => counts.get(location.name.toLowerCase())! > 1 && parts.length >= depth);
       for (const {location, parts} of candidates) location.name = parts.slice(-depth).join("/");
     }
-    return {id:group.id, name:group.title, bytes:group.logicalBytes, complete:group.sizeComplete, children:locations};
+    return {id:group.id, name:group.title, bytes:group.logicalBytes, allocatedBytes:group.allocatedBytes, complete:group.sizeComplete, children:locations};
   });
   return {id:"ai",name:"AI data",bytes:children.reduce((s,n)=>s+BigInt(n.bytes),0n).toString(),complete:children.every(n=>n.complete),children};
 }

@@ -2,6 +2,7 @@ export type Category = "buildOutput" | "dependencies" | "pythonCache" | "aiUserD
 export type EntryKind = "file" | "directory";
 export type ScanStatus = "completed" | "cancelled" | "limited";
 export interface SizedEntry {
+  allocatedBytes?: string | null;
   path: string;
   kind: EntryKind;
   logicalBytes: string;
@@ -14,7 +15,7 @@ export interface Finding extends SizedEntry {
   ruleId: string;
   reason: string;
 }
-export interface ProjectSize { logicalBytes: string; sizeComplete: boolean }
+export interface ProjectSize { allocatedBytes?: string | null; logicalBytes: string; sizeComplete: boolean }
 export interface Project {
   path: string; ecosystems: string[]; nodeModules?: ProjectSize | null;
   lastFileChangeTime?: number | null; directoryCreatedTime?: number | null; fileActivityComplete?: boolean;
@@ -33,10 +34,14 @@ export interface ScanStats {
   projectsFound: number;
   findingsFound: number;
   totalLogicalBytes: string;
+  totalAllocatedBytes?: string | null;
+  allocationUnavailable?: number;
+  readErrors?: { permissionDenied:number; notFound:number; unavailable:number; other:number };
   recognizedLogicalBytes: string;
 }
 export interface ScanProgress { stats: ScanStats; currentPath: string; finished: boolean; rootIndex: number; rootCount: number }
 export interface RootReport {
+  allocatedBytes?: string | null;
   path: string;
   status: "completed" | "cancelled" | "limited" | "failed" | "notScanned" | "excluded";
   logicalBytes: string;

@@ -16,7 +16,7 @@
 .scan-chip {display:inline-block;font-size:11px;padding:3px 9px;border-radius:99px;background:var(--active-surface);color:var(--active-ink)}
 .scan-chip.attention {background:var(--attention-surface)}
 .scan-coverage .attention {color:var(--attention)}
-.coverage-locations,.coverage-notes {grid-column:1/-1}
+.coverage-locations {grid-column:1/-1}
 .coverage-locations .group-list {display:grid;grid-template-columns:1fr;gap:0;margin-top:12px}
 .coverage-locations .coverage-root {min-width:0;border-top:1px solid var(--line);border-radius:0}
 .coverage-root > summary {cursor:pointer;padding:10px 4px}
@@ -33,7 +33,6 @@
 .overview-reviews summary small {margin-inline-start:12px}
 .coverage-root progress::-webkit-progress-bar {background:var(--subtle)}
 .coverage-root progress::-webkit-progress-value {background:var(--serigrafi-teal)}
-.coverage-notes summary {cursor:pointer;font-size:13px;font-weight:600}
 @media(max-width:880px){.scan-coverage,.overview-profile{grid-template-columns:1fr}.coverage-line{flex-wrap:wrap}.overview-reviews summary small{display:block;margin:4px 0}}
 @media(max-width:760px){#workspace-panel.control-workspace .resource-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}}
 
@@ -69,7 +68,7 @@
 .map-location .map-path {grid-column:1/-1;min-width:0}
 .map-location .map-path summary {cursor:pointer;font-size:12px;color:var(--muted)}
 .scan-snapshot {container-type:inline-size;grid-column:1/-1;min-width:0}
-.scan-cards {margin:0;display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,.75fr) minmax(0,.9fr) minmax(0,1.4fr);gap:10px}
+.scan-cards {margin:0;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1.25fr) minmax(0,.72fr) minmax(0,.85fr) minmax(0,1.35fr);gap:10px}
 .scan-cards > div {
   border:1px solid var(--line);border-radius:var(--corner);padding:12px 14px;background:var(--panel);
   display:grid;align-content:space-between;gap:6px;
@@ -86,12 +85,25 @@
 .scan-facts .scan-chip {font-size:12px;color:var(--ink);background:var(--subtle);font-variant-numeric:tabular-nums}
 .scan-facts .scan-chip.attention {color:var(--attention);background:var(--attention-surface)}
 .scan-facts time {order:1;margin-inline-start:auto;color:var(--ink)}
+.scan-issues {order:2}
 .scan-issues summary {cursor:pointer;color:var(--ink)}
 .scan-issues summary span {vertical-align:middle;margin-inline-end:5px}
-.scan-issues[open] {flex-basis:100%;order:2}
+.scan-issues[open] {flex-basis:100%}
 .scan-issues[open] p {margin:8px 0;font-weight:500;line-height:1.5}
 .scan-issues[open] strong {color:var(--ink)}
-@container (max-width:760px) {
+.scan-cards > div {min-width:0}
+.scan-cards dt {overflow-wrap:anywhere}
+.scan-cards .ui-icon {flex-shrink:0}
+.scan-error-counts {display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;padding:0;margin:8px 0;color:var(--ink);font-variant-numeric:tabular-nums}
+.scan-method summary {cursor:pointer;color:var(--accent)}
+.scan-method[open] {flex-basis:100%;order:3}
+.scan-method p {font-weight:500;line-height:1.5;margin:6px 0;max-width:85ch}
+.space-label {font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:end}
+.space-label small {display:block;font-size:12px;line-height:1.4;font-weight:500;color:var(--muted);letter-spacing:normal}
+.group-right:has(.space-label) {max-width:48%;flex-shrink:1}
+.map-location > .space-label {max-width:14em}
+@container (max-width:890px) {
+  .scan-cards > div:last-child {grid-column:1/-1}
   .scan-cards {grid-template-columns:repeat(2,minmax(0,1fr))}
   .scan-facts time {margin-inline-start:0;flex-basis:100%}
 }

@@ -1,7 +1,7 @@
 import type {GroupedReport} from "./groups";
 import type {InspectionReport} from "./report";
 import {storageCopy as copy} from "./locales/en-storage.ts";
-import {pathName} from "./groups.ts";
+import {pathName, sumAllocated} from "./groups.ts";
 import {scanState} from "./scan-notes.ts";
 
 interface Share {label:string; bytes:bigint; complete:boolean}
@@ -26,7 +26,8 @@ export function scanReadout(report:InspectionReport, groups:GroupedReport, singl
   const missing=roots.length && !measuredRoots.length ? (roots.every(r=>r.status==="excluded")?copy.excluded:copy.unavailable) : null;
   // groupReport ranks tools by measured bytes before any display filter or sort.
   const largestTool=!scoped && tools[0] && BigInt(tools[0].logicalBytes)>0n ? tools[0] : null;
-  const base={scope,missing,total,complete,largestTool,toolCount:tools.length,files:report.stats.filesScanned};
+  const allocatedBytes=scoped ? report.stats.totalAllocatedBytes : sumAllocated(tools);
+  const base={scope,missing,total,allocatedBytes,complete,largestTool,toolCount:tools.length,files:report.stats.filesScanned};
   const id=report.aiToolId || (tools.length===1?singleToolId:undefined);
   const data=id?report.breakdown?.[id]:undefined;
   if(data){

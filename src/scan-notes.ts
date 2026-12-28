@@ -18,10 +18,19 @@ export function scanNotes(report: CoverageReport, query: string) {
     const [label, explanation] = copy.reasons[key];
     return count > 0 ? [{key, label, explanation, count}] : [];
   });
+  const types=report.stats.readErrors;
+  const categories=types ? (Object.keys(copy.errorTypes) as (keyof typeof copy.errorTypes)[])
+    .filter(key=>key!=="unclassified").flatMap(key=>{
+      const count=types[key];
+      return count>0 ? [{label:copy.errorTypes[key] as string,count}] : [];
+    }) : [];
+  // Older snapshots have only an aggregate. Sampled warning strings cannot classify it.
+  const remainder=report.stats.errors-categories.reduce((sum,category)=>sum+category.count,0);
+  if(remainder>0)categories.push({label:copy.errorTypes.unclassified,count:remainder});
   const filter = query.trim().toLowerCase();
   return {
     summary: [copy[status], report.stats.errors === 0 ? copy.noReadErrors : ""].filter(Boolean).join(" "),
-    reasons,
+    reasons, categories,
     logCount: report.warnings.length + report.warningsOmitted,
     messages: report.warnings.filter(message => message.toLowerCase().includes(filter)),
   };

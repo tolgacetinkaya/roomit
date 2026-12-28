@@ -8,6 +8,7 @@ export interface ResultGroup {
   location: string;
   tools: string[];
   logicalBytes: string;
+  allocatedBytes?: string | null;
   sizeComplete: boolean;
   items: Finding[];
   nodeModules?: ProjectSize | null;
@@ -48,6 +49,17 @@ export function topLevelFindings<T extends { path: string; kind: "file" | "direc
   });
 }
 
+// Call only on disjoint entries. Never fill gaps with logical file lengths.
+export function sumAllocated(entries: {allocatedBytes?:string|null}[]): string|null {
+  if (!entries.length) return null;
+  let sum = 0n;
+  for (const entry of entries) {
+    if (entry.allocatedBytes == null) return null;
+    sum += BigInt(entry.allocatedBytes);
+  }
+  return sum.toString();
+}
+
 export function groupReport(report: InspectionReport): GroupedReport {
   const projects = new Map<string, Project>(report.projects.map((project) => [pathKey(project.path), project]));
   const groups = new Map<string, ResultGroup>();
@@ -64,7 +76,7 @@ export function groupReport(report: InspectionReport): GroupedReport {
     const tool = owners.get(pathKey(root.path));
     if (tool && ["completed","limited","cancelled"].includes(root.status)) {
       measuredRoots.push({path:root.path, kind:"directory", tool, category:"aiUserData", disposition:"protected",
-        logicalBytes:root.logicalBytes, sizeComplete:root.sizeComplete, ruleId:"ai-data-root", reason:"Measured data in this tool's selected local folder."});
+        logicalBytes:root.logicalBytes, allocatedBytes:root.allocatedBytes, sizeComplete:root.sizeComplete, ruleId:"ai-data-root", reason:"Measured data in this tool's selected local folder."});
     }
   }
   // Scan roots have disjoint totals even when one folder contains another.
@@ -92,7 +104,7 @@ export function groupReport(report: InspectionReport): GroupedReport {
     // Older reports can still supply the measured direct node_modules finding.
     if (!group.nodeModules && item.ruleId === "node-project-dependencies" &&
         parentKey(pathKey(item.path)) === pathKey(group.location)) {
-      group.nodeModules = { logicalBytes: item.logicalBytes, sizeComplete: item.sizeComplete };
+      group.nodeModules = { logicalBytes: item.logicalBytes, allocatedBytes: item.allocatedBytes, sizeComplete: item.sizeComplete };
     }
     if (!group.tools.includes(item.tool)) group.tools.push(item.tool);
     group.logicalBytes = (BigInt(group.logicalBytes) + BigInt(item.logicalBytes)).toString();
@@ -100,6 +112,7 @@ export function groupReport(report: InspectionReport): GroupedReport {
   }
   const result: GroupedReport = { projects: [], ai: [], protected: [] };
   for (const group of groups.values()) {
+    group.allocatedBytes = sumAllocated(group.items);
     group.items.sort((a, b) => compareBytes(a.logicalBytes, b.logicalBytes) || a.path.localeCompare(b.path));
     result[group.kind === "project" ? "projects" : group.kind].push(group);
   }

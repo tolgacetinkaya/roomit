@@ -1,9 +1,11 @@
+import { showSizes } from "./space-label";
+import type { SizedEntry } from "./report";
 import { pathName } from "./groups";
 import { icon } from "./icons";
 import { revealActions } from "./reveal";
 import "./file-result.css";
 
-export function fileResult(path: string, kind: "file" | "folder", size: string, context: string) {
+export function fileResult(path: string, kind: "file" | "folder", size: string | SizedEntry, context: string) {
   const row = document.createElement("details");
   row.className = "result-card file-result";
   row.dataset.revealOwner = "";
@@ -12,7 +14,8 @@ export function fileResult(path: string, kind: "file" | "folder", size: string, 
   name.textContent = pathName(path);
   const amount = document.createElement("span");
   amount.className = "file-result-size";
-  amount.textContent = size;
+  if(typeof size==="string")amount.textContent=size;
+  else showSizes(amount,size.logicalBytes,size.allocatedBytes,size.sizeComplete);
   summary.append(icon(kind), name, amount);
   if (context) {
     const note = document.createElement("small");

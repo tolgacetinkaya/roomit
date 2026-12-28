@@ -1,5 +1,5 @@
 import { categoryLabels, formatBytes, formatCount, sizeLabel } from "./report";
-import type { Finding, InspectionReport, ProjectGit } from "./report";
+import type { Finding, InspectionReport, ProjectGit, ProjectSize } from "./report";
 import { filterGroups, pathKey, pathName, sortGroups } from "./groups";
 import type { GroupSort } from "./groups";
 import type { GroupedReport, ResultGroup } from "./groups";
@@ -12,6 +12,7 @@ import {spikePanel} from "./spike-panel";
 import {coverageCopy} from "./locales/en-coverage";
 import {scanState} from "./scan-notes";
 import {scanReadout} from "./scan-readout";
+import { diskLabel, showSizes } from "./space-label";
 import {scanSnapshot} from "./scan-snapshot";
 import { renderStorageMap, storageSummary } from "./storage-map";
 import {locationLookup} from "./project-context";
@@ -48,14 +49,16 @@ function attachReveal(target: HTMLElement, paths: string[], focusable = false, s
   if (focusable) target.tabIndex = 0;
   target.append(revealActions(paths, summaryName));
 }
-function expandable(title: string, subtitle: string, size: string, build: () => HTMLElement, paths: string[] = [], summaryName?: string): HTMLElement {
+function expandable(title: string, subtitle: string, size: ProjectSize | null | undefined, build: () => HTMLElement, paths: string[] = [], summaryName?: string): HTMLElement {
   const details = document.createElement("details"); details.className = "group-card";
   const summary = document.createElement("summary");
   const row = node("span", "", "group-row");
   const label = node("span", "", "group-label");
   label.append(node("strong", title), node("span", subtitle, "group-subtitle"));
   const right = node("span", "", "group-right");
-  right.append(node("strong", size), node("span", "Details", "group-subtitle"));
+  const amount=node("strong",projectCopy.measureAgain);
+  if(size)showSizes(amount,size.logicalBytes,size.allocatedBytes,size.sizeComplete);
+  right.append(amount, node("span", "Details", "group-subtitle"));
   row.append(label, right); summary.append(row); details.append(summary);
   let built = false;
   details.addEventListener("toggle", () => {
@@ -70,7 +73,9 @@ function expandable(title: string, subtitle: string, size: string, build: () => 
 function findingRow(item: Finding): HTMLElement {
   const row = node("div", "", "member-row");
   const heading = node("div", "", "member-heading");
-  heading.append(node("strong", pathName(item.path)), node("span", sizeLabel(item.logicalBytes, item.sizeComplete)));
+  const amount=node("span");
+  showSizes(amount,item.logicalBytes,item.allocatedBytes,item.sizeComplete);
+  heading.append(node("strong", pathName(item.path)),amount);
   const path = node("p", item.path, "report-path");
   row.append(heading, node("p", `${categoryLabels[item.category]} · ${item.disposition === "protected" ? "Protected" : "Review required"}`, "muted"), path, node("p", item.reason, "hint"));
   attachReveal(row, [item.path], true);
@@ -94,10 +99,7 @@ function projectActivity(git?: ProjectGit): HTMLElement {
 function groupCard(group: ResultGroup, listedBytes?: bigint, projectReview?: {status: string; details: HTMLElement}): HTMLElement {
   const location = group.location ? group.location.replace(/\\/g, "/").split("/").slice(-2).join("/") + " · " : "";
   const context = group.kind === "ai" ? storageCopy.locations(group.items.length) : `${location}${group.tools.join(" · ")} · ${formatCount(group.items.length)} locations`;
-  const modules = group.nodeModules;
-  const size = projectReview
-    ? modules ? sizeLabel(modules.logicalBytes, modules.sizeComplete) : projectCopy.measureAgain
-    : sizeLabel(group.logicalBytes, group.sizeComplete);
+  const size = projectReview ? group.nodeModules : group;
   const card = expandable(group.title, projectReview?.status ?? context, size, () => {
     const body = node("div", "", "group-content");
     if (group.location) body.append(node("p", group.location, "report-path"));
@@ -221,8 +223,9 @@ function scanCoverage(report: InspectionReport, grouped:GroupedReport, query:str
     row.open=Boolean(query.trim())&&!name.toLowerCase().includes(query.trim().toLowerCase());
     heading.append(line);heading.title=root.path;row.append(heading,node("p",root.path,"report-path"));
     if(measured(root)){
-      const size=formatBytes(root.logicalBytes);
-      line.append(node("strong",size,"coverage-bytes"));
+      const size=node("strong","","coverage-bytes");
+      showSizes(size,root.logicalBytes,root.allocatedBytes,root.sizeComplete);
+      line.append(size);
       if(total>0n){
         const bar=document.createElement("progress");bar.max=1;bar.value=Number(BigInt(root.logicalBytes))/Number(total);
         bar.setAttribute("aria-label",`${root.path} share of measured bytes`);heading.append(bar);
@@ -235,10 +238,7 @@ function scanCoverage(report: InspectionReport, grouped:GroupedReport, query:str
   const matching=roots.filter(root=>[root.path,report.aiRootOwners?.[root.path]].some(value=>value?.toLowerCase().includes(needle)));
   matching.sort((a,b)=>Number(b.logicalBytes)-Number(a.logicalBytes));
   locations.append(matching.length?paged(matching,rootRow):empty(query?"No matching location.":"No location details in this report."));layout.append(locations);
-  const method = document.createElement("details");
-  method.className = "panel coverage-notes";
-  method.append(node("summary",coverageCopy.method),node("p",coverageCopy.sizes,"hint"),node("p",coverageCopy.summaries,"hint"));
-  layout.append(method);return layout;
+  return layout;
 }
 
 function growthPanel(report:InspectionReport):HTMLElement {
@@ -298,6 +298,7 @@ export function renderResults(report: InspectionReport, grouped: GroupedReport, 
     const total=node("div","","overview-total");
     const complete=scanState(report)==="completed";
     total.append(node("h3",coverageCopy.measured),node("strong",sizeLabel(report.stats.totalLogicalBytes,complete),"coverage-size"),
+      node("p",diskLabel(report.stats.totalAllocatedBytes,complete),"hint"),
       node("p",`${coverageCopy.files} · ${formatCount(report.stats.filesScanned)}`,"hint"));
     if(report.stats.recognizedLogicalBytes!==report.stats.totalLogicalBytes)total.append(node("p",`${coverageCopy.recognized} · ${sizeLabel(report.stats.recognizedLogicalBytes,complete)}`,"hint"));
     const chart=node("div","","storage-profile");chart.append(node("h3",coverageCopy.categories));

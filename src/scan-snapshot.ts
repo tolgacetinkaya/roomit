@@ -1,7 +1,8 @@
 import { icon, type IconName } from "./icons";
 import { coverageCopy as copy } from "./locales/en-coverage";
 import { storageCopy } from "./locales/en-storage";
-import { formatBytes, formatCount, type InspectionReport } from "./report";
+import { measuredSize } from "./space-label";
+import { formatCount, type InspectionReport } from "./report";
 import { scanNotes, scanState } from "./scan-notes";
 import type { scanReadout } from "./scan-readout";
 import { durationText, snapshotDate } from "./snapshot";
@@ -32,8 +33,11 @@ export function scanSnapshot(report:InspectionReport, model:ReturnType<typeof sc
     cell.append(label,node("dd",value));
     cards.append(cell);
   }
-  const measured=formatBytes(bytes);
-  metric("disk",details?copy.measured:copy.aiSize,model.missing ? copy.unknown : partial ? copy.lowerBound(measured) : measured);
+  const allocation=details ? report.stats.totalAllocatedBytes : model.allocatedBytes;
+  const missingAllocation=report.stats.allocationUnavailable ?? 0;
+  metric("disk",details?copy.allocated:copy.aiAllocated,
+    model.missing ? copy.unavailable : measuredSize(allocation,!partial));
+  metric("file",details?copy.measured:copy.aiSize,model.missing ? copy.unavailable : measuredSize(bytes,!partial));
   metric("ai",copy.toolCount,model.missing ? copy.unknown : formatCount(model.toolCount));
   metric("clock",copy.duration,durationText(report.scanDurationMs)||copy.unknown);
   metric(report.scope==="ai"?"ai":report.scope==="recursive"?"folder":report.scope,copy.scope,model.scope);
@@ -57,6 +61,13 @@ export function scanSnapshot(report:InspectionReport, model:ReturnType<typeof sc
     const line=node("p");
     line.append(node("strong",reason.label+" · "),reason.explanation);
     explain.append(line);
+    if(reason.key==="errors") {
+      const list=node("ul","","scan-error-counts");
+      for(const category of notes.categories) {
+        list.append(node("li",category.label+" · "+formatCount(category.count)));
+      }
+      explain.append(list);
+    }
   }
   if(report.stats.errors===0 && partial)disclosure.append(chip("check",copy.noErrors));
   if(report.resultsTruncated)explain.append(node("p",copy.groupLimit));
@@ -65,6 +76,12 @@ export function scanSnapshot(report:InspectionReport, model:ReturnType<typeof sc
     explain.prepend(disclosure,node("p",notes.summary));
     info.append(explain);
   }
+  const method=node("details","","scan-method");
+  method.append(node("summary",copy.method),node("p",copy.sizes),node("p",copy.logicalBasis));
+  if(missingAllocation)method.append(node("p",copy.allocationMissing(formatCount(missingAllocation))));
+  else if(!model.missing && report.stats.totalAllocatedBytes==null && allocation==null)method.append(node("p",copy.allocationLegacy));
+  if(details)method.append(node("p",copy.summaries));
+  info.append(method);
   if(details && notes.logCount) {
     const log=node("details","","coverage-log");
     log.append(node("summary",copy.log(formatCount(notes.logCount))));

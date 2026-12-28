@@ -27,7 +27,7 @@ function entryCard(entry: SizedEntry, context:LocationContext, maximum:bigint): 
   const linked=context.linkedProjects??[];
   const project=context.project?copy.project(pathName(context.project)):linked.length?copy.session(pathName(linked[0]),linked.length-1):"";
   const contextLabel=[project,...context.tools].filter(Boolean).join(" · ");
-  const {row,summary}=fileResult(entry.path,entry.kind==="file"?"file":"folder",sizeLabel(entry.logicalBytes,entry.sizeComplete),contextLabel);
+  const {row,summary}=fileResult(entry.path,entry.kind==="file"?"file":"folder",entry,contextLabel);
   const bar=node("span","","size-track");
   const fill=node("span");fill.style.width=String(maximum?Number(BigInt(entry.logicalBytes)*1000n/maximum)/10:0)+"%";
   bar.append(fill);bar.setAttribute("aria-hidden","true");
@@ -46,7 +46,7 @@ function entryCard(entry: SizedEntry, context:LocationContext, maximum:bigint): 
 export function renderSizeBrowser(indexId: string, minimum: bigint, search: string, lookup:(path:string)=>LocationContext): HTMLElement {
   const root = node("div", "", "size-browser");
   const explanation=node("p","","hint");
-  root.append(node("p", `${minimum > 0n ? formatBytes(minimum.toString()) + " and above" : "No minimum size"} · Measured files and subfolders`, "size-filter-summary"),explanation);
+  root.append(node("p", copy.minimum(minimum > 0n ? formatBytes(minimum.toString()) : null), "size-filter-summary"),explanation);
   const toolbar=node("div","","size-toolbar");
   const kinds=node("div","","view-switch"),layouts=node("div","","view-switch");
   const content=node("div");toolbar.append(kinds,layouts);root.append(toolbar,content);
