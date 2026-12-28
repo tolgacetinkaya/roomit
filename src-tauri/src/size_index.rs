@@ -534,6 +534,43 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Manual scan benchmark with disposable files and the desktop SQLite index"]
+    fn profile_storage_scan() {
+        use crate::locations::{AiSink, Plan};
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let folders: u64 = std::env::var("ROOMIT_PROFILE_FOLDERS").ok()
+            .and_then(|v| v.parse().ok()).unwrap_or(100);
+        assert!((1..=10000).contains(&folders));
+        for i in 0..folders {
+            let dir = root.join(format!("folder-{i:05}"));
+            std::fs::create_dir(&dir).unwrap();
+            for j in 0..100 {
+                std::fs::write(dir.join(format!("{j}.dat")), [42u8; 1024]).unwrap();
+            }
+        }
+        for trial in 1..=3 {
+            let mut writer = IndexWriter::new().unwrap();
+            let start = Instant::now();
+            let report = roomit_core::scan_workspace_with_sink(
+                root, roomit_core::ScanOptions::computer(None), &AtomicBool::new(false), |_| {},
+                &mut AiSink::new(&Plan::default(), &mut writer),
+            ).unwrap();
+            let walk = start.elapsed();
+            let index = writer.finish("bench".into()).unwrap();
+            let commit = start.elapsed() - walk;
+            let first_page = page(&index, &request("file", 0));
+            let query = start.elapsed() - walk - commit;
+            assert_eq!(report.stats.total_logical_bytes, folders * 100 * 1024);
+            assert_eq!(report.stats.errors, 0);
+            assert_eq!(first_page.total, Some((folders * 100).to_string()));
+            assert_eq!(first_page.entries.len(), PAGE_SIZE);
+            println!("trial={trial} entries={} walk+index={walk:?} commit={commit:?} first_page+count={query:?} catalog_bytes={}",
+                report.stats.entries_seen, std::fs::metadata(index.database.as_path()).unwrap().len());
+        }
+    }
+
+    #[test]
     fn large_catalog_keeps_pages_small_and_uses_the_ordered_primary_index() {
         let started = Instant::now(); let mut writer = IndexWriter::new().unwrap();
         for number in 0..100_001 {
