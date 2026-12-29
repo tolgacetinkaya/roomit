@@ -1,11 +1,11 @@
 {
-  "version": "0.5.5",
-  "notes": "Roomit 0.5.5 for Apple Silicon improves Codex CLI discovery and Android device checks. Scan results distinguish logical size from allocated space and group read errors by cause. Run from Applications. Installation requires confirmation. This test build is ad-hoc signed and has no Apple notarization.",
-  "pub_date": "2026-12-28T21:30:46.684Z",
+  "version": "0.5.6",
+  "notes": "Roomit 0.5.6 for Apple Silicon lists running virtual devices first and keeps your place during live updates. RAM usage now follows the reported usage counter, with estimated remaining memory. Codex CLI and Android SDK checks explain more reasons for blocked results. Install from Applications with confirmation. This test build is ad-hoc signed and has no Apple notarization.",
+  "pub_date": "2026-12-29T19:25:24.662Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2VoNys4V0gvdlpJbUlxanBwR0xheEpZM2svVjJuUmZiN1JYbXh6Q0RPUXdLejN2cEszc1J5T2NiaXB4cWE3cnFQejRzbEdYSExaZWpDR2JYejRHS2cyMmJZengxRHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDkzNDQ2CWZpbGU6Um9vbWl0LTAuNS41LW1hY29zLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjUuNQp5MWtGTmZvY3ExU1JvOTNmczVxaWpscVkvbExEcnBNVW1YdmQxdThYb0tLQ0s0MVl5S2J4eFlFWnRkcnJsOVFLVlFUNlJEMlFQS1NMeEgxcHloMDBDQT09Cg==",
-      "url": "https://github.com/tolgacetinkaya/roomit/releases/download/v0.5.5-macos-test.1/Roomit-0.5.5-macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUZ2VoNys4V0gvdllOYVZwTExLcHRueUI3RWtDaENZZzQ0MGpGNG9FRU02VUNsVG53T1hWZ0JaSXJMS2ZSbWMraXVLbTRwUGhuVmxrUjZwWkN2bGZzd2tUTG5RMVVrbXdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTcyMzI0CWZpbGU6Um9vbWl0LTAuNS42LW1hY29zLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjUuNgpXRTJlWWZKMSsyb0x0WG9NWGVTSmxXNkNCZ1ZuVDNvK1ZWTlo1QW1xVld6Qk1sTUkrSXN2RDdJV2xmNEs5TklVa0ljbHpTcFJWVEJLeG9NU3RMcmlEUT09Cg==",
+      "url": "https://github.com/tolgacetinkaya/roomit/releases/download/v0.5.6-macos-test.1/Roomit-0.5.6-macos-arm64.app.tar.gz"
     }
   }
 }
