@@ -58,6 +58,15 @@ published to the Mac feed; a Git push or Windows-only release is not an update.
   bundles, Homebrew, NVM, Volta and Bun. Shell aliases, scripts and arbitrary
   PATH entries do not authorize launching a binary. A running desktop app
   alone cannot confirm CLI access. Check for a timestamp or a specific error.
+- Compare **Apps** RAM with a simultaneous Activity Monitor sample. Record
+  physical memory, used memory, cache and swap separately. Check that the
+  chart percentage follows the card and **Est. remaining** is total minus used.
+- In **Virtual devices**, check both Android and Apple live matches appear
+  above idle entries. Expand an idle simulator, scroll until it is near the
+  top, let scrolling settle and wait for three samples. Check the same row
+  stays in view. Repeat while paused, with a running device expanded and at
+  a narrow window width. Check that a change to another device's running
+  status preserves the expanded row and keyboard focus.
 - If Android SDK Command-line Tools and a JDK are installed, preview an idle
   test AVD and cancel. For a blocked preview, record the failed checkpoint
   and SDK message without private paths. An unloaded AVD can still appear

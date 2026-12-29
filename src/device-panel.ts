@@ -1,6 +1,6 @@
 import {Channel,invoke,isTauri} from "@tauri-apps/api/core";
 import {open} from "@tauri-apps/plugin-dialog";
-import {matchDevices,totalAllocated,savedAvdLocations,reviewChecks} from "./device-model";
+import {deviceDisplayOrder,matchDevices,totalAllocated,savedAvdLocations,reviewChecks} from "./device-model";
 import type {DeviceInventory,DeviceSample,DeviceUsage,VirtualDevice} from "./device-model";
 import {deviceCopy as copy} from "./locales/en-devices";
 import {ideCopy as common} from "./locales/en-ide";
@@ -87,6 +87,29 @@ function deviceRow(device:VirtualDevice,reviewAvd:(id:string)=>void){
   return {details,device,status,process,cpu:cpu.value,ram:ram.value,gpu:gpu.value};
 }
 
+function setText(element:HTMLElement,value:string){
+  if(element.textContent!==value)element.textContent=value;
+}
+
+// Keep the first visible device in place when rows above it move or wrap.
+// At the top, let newly running devices appear first without scrolling past them.
+function keepReadingPosition(list:HTMLElement,moving:ReadonlySet<Element>){
+  const main=list.closest("main");
+  if(!main||!main.scrollTop)return;
+  const viewport=main.getBoundingClientRect();
+  if(list.getBoundingClientRect().top>=viewport.top)return;
+  for(const row of list.children){
+    if(moving.has(row))continue;
+    const {top,bottom}=row.getBoundingClientRect();
+    if(top>=viewport.bottom)break;
+    if(bottom<=viewport.top)continue;
+    return ()=>{
+      const delta=row.getBoundingClientRect().top-top;
+      if(Math.abs(delta)>=1)main.scrollTop+=Math.round(delta);
+    };
+  }
+}
+
 export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
   const element=node("div","","ide-panel device-panel"),panel=node("section","","panel");
   const heading=node("div","","panel-heading"),count=node("span","","hint");
@@ -115,6 +138,7 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
   element.append(panel,preview);
 
   let report:DeviceInventory|null=null,rows:ReturnType<typeof deviceRow>[]=[];
+  let orderedRunning=new Set<string>();
   let measuredAt="",scanId="",cancelling=false,attempted=false;
   let sample:DeviceSample|null=null,mode:MemoryMode="both",unavailable="";
   let avdLocations:string[]=[],storageReady=true;
@@ -229,30 +253,50 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
     finally{add.disabled=!!scanId;}
   };
 
-  function renderLive(){
+  function renderLive(initial=false){
     if(!report)return;
     const live=matchDevices(report.devices,sample);
+    const moving=new Set<Element>();
+    if(live)for(const {device,details} of rows){
+      if(live.readings.has(device.id)!==orderedRunning.has(device.id))moving.add(details);
+    }
+    const restore=initial?undefined:keepReadingPosition(list,moving);
+    // A pause or a missed sample clears the readings, not the last known order.
+    if(initial||moving.size){
+      orderedRunning=new Set(live?.readings.keys());
+      const order=deviceDisplayOrder(rows,live?.readings??null);
+      const focused=document.activeElement;
+      for(const [index,row] of order.entries()){
+        const current=list.children[index];
+        if(current!==row.details)list.insertBefore(row.details,current??null);
+      }
+      if(focused instanceof HTMLElement&&list.contains(focused)&&document.activeElement!==focused){
+        focused.focus({preventScroll:true});
+      }
+    }
     const apple=report.devices.filter(d=>d.platform==="Apple"&&d.booted!==null);
     const counts=[report.devices.length+" "+copy.configured];
     if(live)counts.push(live.readings.size+" "+(apple.length?copy.liveCount:copy.running));
-    count.textContent=counts.join(" · ");
-    coverage.textContent=[
+    setText(count,counts.join(" · "));
+    setText(coverage,[
       unavailable,
       apple.length?copy.appleCount+" · "+apple.filter(d=>d.booted).length+" / "+apple.length:"",
       live?.unmatched?copy.unmatched+" · "+live.unmatched+". "+copy.refreshHint:"",
-    ].filter(Boolean).join("  /  ");
+    ].filter(Boolean).join("  /  "));
     for(const row of rows){
       const {id,booted}=row.device,reading=live?.readings.get(id);
       const state=reading?copy.active:live?.ambiguous.has(id)?copy.ambiguous:live?copy.inactive:"";
-      row.status.textContent=reading||booted===null?state:booted?copy.booted:copy.stopped;
+      setText(row.status,reading||booted===null?state:booted?copy.booted:copy.stopped);
       row.status.classList.toggle("device-running",Boolean(reading));
-      row.process.textContent=reading?copy.processes+" · "+reading.count:"";
-      row.cpu.textContent=reading?percentText(reading.cpu):"—";
-      row.ram.textContent=reading&&sample?reading.memory===null?copy.unavailable:
-        memoryText(reading.memory,sample.memoryTotal,mode):"—";
-      row.gpu.textContent=reading?gpuText(reading.gpu):"—";
-      row.gpu.title=reading?.gpu.reason??"";
+      setText(row.process,reading?copy.processes+" · "+reading.count:"");
+      setText(row.cpu,reading?percentText(reading.cpu):"—");
+      setText(row.ram,reading&&sample?reading.memory===null?copy.unavailable:
+        memoryText(reading.memory,sample.memoryTotal,mode):"—");
+      setText(row.gpu,reading?gpuText(reading.gpu):"—");
+      const reason=reading?.gpu.reason??"";
+      if(row.gpu.title!==reason)row.gpu.title=reason;
     }
+    return restore;
   }
 
   function render(next:DeviceInventory,disk:boolean){
@@ -274,7 +318,6 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
     if(!rows.length)list.append(node("p",copy.empty,"hint"));
     for(const row of rows){
       row.details.open=opened.has(row.device.path);
-      list.append(row.details);
     }
     const deviceSize=totalAllocated(next.devices);
     total.textContent=measuredAt?[deviceSize?copy.deviceDisk+" · "+size(deviceSize.bytes,deviceSize.partial):"",
@@ -293,7 +336,7 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
     }
     warnings.textContent=[next.skipped?next.skipped+" "+common.skipped:"",
       next.duplicates?next.duplicates+" "+common.duplicates:""].filter(Boolean).join(" ");
-    renderLive();
+    renderLive(true);
   }
 
   async function scan(disk:boolean,selection=avdLocations,added?:string){
@@ -364,7 +407,7 @@ export function devicePanel(blocked:()=>boolean,setBusy:(busy:boolean)=>void){
       if(!blocked())void scan(false);
       else message.textContent=common.busy;
     }
-    renderLive();
+    return renderLive();
   }
   return {element,update};
 }

@@ -92,18 +92,20 @@ GPU coverage break lines. Partial GPU percentages use a dashed line and remain
 lower bounds. GPU still covers recognized local AI processes, not all GPU work,
 VRAM or cloud inference. Unsupported providers explicitly say “Unavailable”.
 
-RAM capacity uses binary GiB/MiB. The native sampler now exports available bytes
-from `sysinfo::System::available_memory`. The RAM card displays:
+The RAM card uses binary GiB/MiB. The chart and alerts use the same percentage.
 
-- Used: OS-visible total minus available.
-- Free/available: memory that can be used, including reclaimable cache. This is
-  intentionally not a strict free-page count. The capacity tooltip explains it.
+- Windows uses the OS-visible total minus available memory. Available memory
+  includes reclaimable cache.
+- macOS uses the native sampler's `sysinfo::System::used_memory` counter.
+  The independent available estimate can fall to zero under compression.
+  **Est. remaining** subtracts reported use from physical capacity. This
+  excludes swap and can differ from Cached Files in Activity Monitor.
 - System total: physical memory usable by the OS, excluding reserved capacity.
 - Installed RAM: separate firmware capacity where the Windows provider supports
   it; never added to the percentage denominator or inferred by rounding.
 
-Used + available therefore partitions system total. Unreadable/invalid values
-remain unknown; zero available/zero use are valid. Tool/process RAM remains
+Invalid samples remain unknown, including simultaneous zeros for used and
+available on macOS. A measured full capacity is valid. Tool/process RAM remains
 resident memory, with the existing shared-page caveat; sums can overlap.
 
 The **RAM display** selector provides capacity, percent and both (default).
@@ -231,6 +233,11 @@ Open **Live resources → Virtual devices**. The first visit reads local device
 registrations. Use **Refresh devices** after creating or removing a device.
 Roomit never boots a device, launches adb or simctl, or starts a service.
 
+Android and Apple devices with matched live processes appear first, followed
+by Apple devices marked **Booted at refresh** and then the remaining devices.
+Pausing clears live readings and keeps the current order. Refreshing the
+inventory checks the saved Apple boot state again.
+
 Use **Add AVD folder** to include a project with a `.local/avd` directory
 or select the device directory itself. Roomit remembers the selected paths
 locally. Removing a location from the list leaves the files in place.
@@ -246,7 +253,9 @@ data directory, including relocated devices. It requests deletion through
 the SDK only after confirmation, then lists devices again and verifies both
 paths are absent. Shared images and Apple simulators are outside the operation.
 An ambiguous match, active emulator, missing configuration or lock blocks
-removal. SDK failure can leave partial data. Check both paths in Android Studio
+removal. A broken registration for another device in the same AVD home can
+also prevent the SDK from confirming a complete list. Review all entries in
+Device Manager before retrying. SDK failure can leave partial data. Check both paths in Android Studio
 before retrying. There is no automatic undo.
 
 | Platform | Configuration | Live evidence |

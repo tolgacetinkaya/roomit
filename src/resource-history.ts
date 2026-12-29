@@ -19,12 +19,15 @@ export function memoryPercent(value:string,total:string):number|null {
   return Number((amount*10_000n+capacity/2n)/capacity)/100;
 }
 export interface MemoryBreakdown {used:string;available:string;total:string;usedPercent:number;availablePercent:number}
-export function memoryBreakdown(total:string,used:string,available?:string):MemoryBreakdown|null {
+export function memoryBreakdown(total:string,used:string,available?:string,basis:"available"|"used"="available"):MemoryBreakdown|null {
   const capacity=bytes(total),reported=bytes(used),free=available===undefined?null:bytes(available);
-  if(capacity===null||capacity===0n||reported===null||reported>capacity||(available!==undefined&&(free===null||free>capacity)))return null;
-  // "Boş / kullanılabilir" includes reusable cache. Make the complement and
-  // denominator explicit instead of mixing strict free pages and available RAM.
-  const availableBytes=free??capacity-reported,usedBytes=capacity-availableBytes;
+  if(capacity===null||capacity===0n||reported===null||reported>capacity)return null;
+  if(basis==="available"&&available!==undefined&&(free===null||free>capacity))return null;
+  // On macOS sysinfo estimates available pages independently and can clamp
+  // that estimate to zero under compression. Keep the measured used counter.
+  if(basis==="used"&&reported===0n&&!free)return null;
+  const usedBytes=basis==="used"||free===null?reported:capacity-free;
+  const availableBytes=capacity-usedBytes;
   return {used:String(usedBytes),available:String(availableBytes),total:String(capacity),usedPercent:memoryPercent(String(usedBytes),total)!,availablePercent:memoryPercent(String(availableBytes),total)!};
 }
 export function recordUsage(history:readonly UsagePoint[],point:UsagePoint):UsagePoint[] {

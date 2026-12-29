@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {matchDevices,totalAllocated,savedAvdLocations,reviewChecks} from "../src/device-model.ts";
+import {matchDevices,totalAllocated,savedAvdLocations,reviewChecks,deviceDisplayOrder} from "../src/device-model.ts";
 import {deviceCopy} from "../src/locales/en-devices.ts";
 
 test("AVD review shows the blocking check without claiming later checks passed",()=>{
@@ -17,6 +17,20 @@ const processes=[
   {pid:2,cpuPercent:3,memoryBytes:"101"},
 ];
 const gpu={status:"partial",percent:3};
+
+test("live Android and Apple devices precede booted snapshots and idle rows without changing discovery order",()=>{
+  const rows=["off","boot","android","idle","apple","duplicate","duplicate"].map(id=>({
+    device:{id,platform:id==="android"?"Android":"Apple",booted:id==="boot"},
+  }));
+  const live=matchDevices(rows.map(row=>row.device),{processes,deviceGroups:[
+    {id:"apple",pids:[2],gpu},{id:"android",pids:[1],gpu},{id:"duplicate",pids:[1],gpu},
+  ]});
+  const order=readings=>deviceDisplayOrder(rows,readings).map(row=>row.device.id);
+  assert.deepEqual(order(live.readings),["android","apple","boot","off","idle","duplicate","duplicate"]);
+  assert.deepEqual(order(new Map([["idle",{}]])),["idle","boot","off","android","apple","duplicate","duplicate"]);
+  assert.deepEqual(order(null),["boot","off","android","idle","apple","duplicate","duplicate"]);
+  assert.equal(rows[0].device.id,"off");
+});
 const deviceGroups=[{id:"phone",pids:[1,1,2],gpu},{id:"unknown",pids:[3]}];
 
 test("virtual devices count identified host processes once and keep GPU coverage",()=>{

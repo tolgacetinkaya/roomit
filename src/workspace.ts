@@ -129,7 +129,7 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
       });if(!shouldSample()||generation!==samplingGeneration)return;snapshot=next;monitorError="";
       budgets.sample(next.budgets,next.sampledAtMs);
       agents.sample(next);
-      const ram=memoryBreakdown(snapshot.memoryTotal,snapshot.memoryUsed,snapshot.memoryAvailable),gpu=snapshot.gpuAi;
+      const ram=memoryBreakdown(snapshot.memoryTotal,snapshot.memoryUsed,snapshot.memoryAvailable,macTelemetry?"used":"available"),gpu=snapshot.gpuAi;
       const at=snapshot.sampledAtMs;
       observeToolMemory(observations, at, snapshot.processes);
       if(at>(history[history.length-1]?.at||0)){
@@ -168,8 +168,9 @@ export function installWorkspace(container:HTMLElement,navigate:(view:"ai"|"tool
     const shared=container.querySelector<HTMLElement>(".gpu-shared-memory");
     if(shared)shared.textContent=telemetryCopy.shared(state==="live"&&snapshot?.gpuSharedBytes?formatMemory(snapshot.gpuSharedBytes):telemetryCopy.unknown);
     if(current==="activity"&&resourceView==="editors")editors.update(snapshot,displayMode,monitorError,paused,pendingBreak);
-    if(showingDevices())devices.update(snapshot,displayMode,monitorError,paused,pendingBreak);
+    const restoreDevicePosition=showingDevices()?devices.update(snapshot,displayMode,monitorError,paused,pendingBreak):undefined;
     if(sampleLabel)sampleLabel.textContent=state==="live"&&snapshot?`Latest sample ${new Date(snapshot.sampledAtMs).toLocaleTimeString("en-US")} · Every 2 seconds`:state==="unavailable"?`Measurement unavailable: ${monitorError}`:state==="paused"?"Live monitoring paused.":"Collecting first sample…";
+    restoreDevicePosition?.();
     for(const card of container.querySelectorAll<HTMLElement>("[data-tool-usage]")){
       const id=card.dataset.toolUsage!, usage=toolUsage(snapshot?.processes||[],id);
       card.textContent=state!=="live"?controlCopy.activity[state]:snapshot&&usage.processes?`${controlCopy.processes(usage.processes)} · CPU ${percent(usage.cpu)} · RAM ${memoryText(usage.memory,snapshot.memoryTotal,displayMode)}`:"No running processes detected";

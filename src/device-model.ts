@@ -71,6 +71,12 @@ export function matchDevices(devices:VirtualDevice[], sample:DeviceSample|null) 
   return {readings,unmatched,ambiguous};
 }
 
+export function deviceDisplayOrder<T extends {device:VirtualDevice}>(rows:readonly T[],readings:ReadonlyMap<string,Reading>|null) {
+  const rank=({device}:T)=>readings?.has(device.id)?0:device.booted?1:2;
+  // Stable sorting keeps the inventory order within each tier, even after a stop.
+  return [...rows].sort((a,b)=>rank(a)-rank(b));
+}
+
 export function savedAvdLocations(value:string|null):string[] {
   if(!value)return [];
   const paths:unknown=JSON.parse(value);

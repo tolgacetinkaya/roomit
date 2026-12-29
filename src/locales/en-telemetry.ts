@@ -1,5 +1,7 @@
 export const macTelemetry = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 export const telemetryCopy = {
+  remainingRam:"Est. remaining",
+  macRamHint:"Estimated remaining RAM is system total minus reported usage. It includes no swap and can differ from Cached Files in Activity Monitor.",
   shared: (value:string) => "GPU shared memory · " + value + " · device total",
   macGpu: "Estimated from Apple GPU queue time. Parallel queues may overlap. Missing samples stay unavailable.",
   vram: "VRAM",

@@ -1,5 +1,5 @@
 .workspace-live-heading .docker-switch {flex-wrap:wrap}
-.device-panel {container-type:inline-size}
+.device-panel {container-type:inline-size;overflow-anchor:none}
 .device-panel .panel-heading {justify-content:space-between;margin-bottom:16px}
 .device-title .hint {display:block;margin-top:4px;font-variant-numeric:tabular-nums}
 .device-actions {display:flex;flex-wrap:wrap;gap:8px}

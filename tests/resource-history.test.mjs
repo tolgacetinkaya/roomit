@@ -21,6 +21,16 @@ test('RAM used and available partition OS total, excluding installed/reserved ca
  assert.equal(memoryBreakdown('100','0','100').usedPercent,0);
  assert.equal(memoryBreakdown('100','100','0').usedPercent,100);
 });
+test('macOS keeps the sampled used count when the independent available estimate saturates',()=>{
+ const mac=(used,available)=>memoryBreakdown('2400',used,available,'used');
+ assert.deepEqual(mac('2000','0'),{used:'2000',available:'400',total:'2400',usedPercent:83.33,availablePercent:16.67});
+ assert.deepEqual(mac('2000','900'),mac('2000','0'));
+ assert.deepEqual(mac('2000','2500'),mac('2000','0'));
+ assert.equal(mac('2400','0').usedPercent,100);
+ assert.equal(mac('0','0'),null);
+ assert.equal(mac('2401','0'),null);
+ assert.equal(memoryBreakdown('2400','2000','0').usedPercent,100);
+});
 test('RAM percentages preserve large byte counts and malformed settings fall back safely',()=>{
  assert.equal(memoryPercent('9007199254740993','18014398509481986'),50);
  assert.equal(memoryPercent('0','100'),0);

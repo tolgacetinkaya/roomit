@@ -2,6 +2,7 @@ import {formatMemory,memoryCapacity,gpuText,gpuUsagePercent} from "./workspace-m
 import type {GpuReading} from "./workspace-model";
 import type {AlertSettings} from "./resource-alerts";
 import {alertCopy} from "./locales/en-alerts";
+import {macTelemetry,telemetryCopy} from "./locales/en-telemetry";
 import {HISTORY_MS,HIGH_USAGE_PERCENT,isHighUsage,memoryPercent,memoryBreakdown,usageSegments,validPercent} from "./resource-history";
 import type {MemoryMode,UsagePoint,ResourceKey} from "./resource-history";
 export interface ResourceSnapshot {sampledAtMs:number;cpuPercent:number|null;memoryUsed:string;memoryTotal:string;memoryAvailable?:string;memoryInstalled?:string|null;gpuAi?:GpuReading}
@@ -56,19 +57,19 @@ export function renderResourceCards(snapshot:ResourceSnapshot|null,history:reado
   const fragment=document.createDocumentFragment(),live=error?null:snapshot;
   const cpuPercent=validPercent(live?.cpuPercent);
   const cpu=card("CPU · device",percentText(cpuPercent),"Total CPU capacity","cpu-metric",cpuPercent,rules?.cpu);
-  const ram=live?memoryBreakdown(live.memoryTotal,live.memoryUsed,live.memoryAvailable):null;
+  const ram=live?memoryBreakdown(live.memoryTotal,live.memoryUsed,live.memoryAvailable,macTelemetry?"used":"available"):null;
   const ramCard=card("RAM · device",ram?memoryText(ram.used,ram.total,mode):"Unavailable","Memory used","ram-metric",ram?.usedPercent??null,rules?.ram);
   const gpu=card("GPU · AI processes",gpuText(live?.gpuAi),`${running} running AI tools · on this device`,"gpu-metric",gpuUsagePercent(live?.gpuAi),rules?.gpu);
   fragment.append(cpu,ramCard,gpu);
   if(compact)return fragment;
   chart(cpu,"cpu",history,live?.cpuPercent===null?"Waiting for first sample":"Measurement unavailable");
   const breakdown=document.createElement("dl");breakdown.className="ram-breakdown";
-  for(const [name,value]of [["Free / available",ram?memoryText(ram.available,ram.total,mode):"Unavailable"],["System total",ram?memoryText(ram.total,ram.total,mode):"Unavailable"]]){
+  for(const [name,value]of [[macTelemetry?telemetryCopy.remainingRam:"Free / available",ram?memoryText(ram.available,ram.total,mode):"Unavailable"],["System total",ram?memoryText(ram.total,ram.total,mode):"Unavailable"]]){
     const row=el("div");row.append(el("dt",name),el("dd",value));breakdown.append(row);
   }
   ramCard.append(breakdown);
   const capacity=el("p",live?memoryCapacity(live.memoryTotal,live.memoryInstalled):"No current memory measurement","ram-installed");
-  capacity.title="Installed RAM may differ from the system total. Free / available memory includes cache that can be reclaimed. Percentages use the total RAM available to the operating system.";
+  capacity.title=macTelemetry?telemetryCopy.macRamHint:"Installed RAM may differ from the system total. Free / available memory includes cache that can be reclaimed. Percentages use the total RAM available to the operating system.";
   ramCard.append(capacity);chart(ramCard,"ram",history,"Measurement unavailable");
   const gpuNote=live?.gpuAi?.status==="partial"?"Dashed line: partial measurement / lower bound":live?.gpuAi?.reason||"A missing GPU value does not mean zero usage.";
   gpu.title=error||live?.gpuAi?.reason||"No current GPU measurement";gpu.append(el("p",gpuNote,"gpu-chart-note"));
