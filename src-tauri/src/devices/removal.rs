@@ -440,6 +440,17 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_sdk_listing_blocks_even_a_valid_target() {
+        let (_temp,target,policy)=fixture();
+        let mut sdk=FixtureSdk::new(&target);
+        sdk.listed.push_str("The following Android Virtual Devices could not be loaded:\nName: Other\nError: Broken registration\n");
+        let failure=validate(&target,&policy,&sdk,&||Ok(())).err().unwrap();
+        assert_eq!(failure.stage,Check::Listing);
+        assert!(failure.message.contains("Another device"));
+        assert!(!sdk.deleted.get());
+    }
+
+    #[test]
     fn blocked_checks_identify_the_exact_stage_and_do_not_delete() {
         let (_temp,target,policy)=fixture();
         let mut sdk=FixtureSdk::new(&target);

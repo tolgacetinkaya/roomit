@@ -9,7 +9,7 @@ use std::{
 const MISSING:&str="Check the Android SDK location and install Command-line Tools (latest) in Android Studio.";
 const JAVA:&str="No usable JDK found. Check JAVA_HOME or the Android Studio bundled JDK.";
 const FORMAT:&str="Incomplete or unexpected avdmanager output. Check Command-line Tools and refresh devices.";
-const UNLOADED:&str="The SDK could not load all AVD registrations. Check Device Manager for broken devices.";
+const UNLOADED:&str="The SDK could not load all AVD registrations in this folder. Another device may be blocking verification. Check all entries in Android Studio Device Manager, then refresh.";
 const IMAGE:&str="The SDK reports a missing system image in this AVD folder. Check installed images in Android Studio.";
 const ID:&str="The SDK did not list the exact AVD ID from the .ini filename. Check the AVD folder and refresh devices.";
 const PATH:&str="The SDK data path differs from the registered .avd folder. Check the .ini path and refresh devices.";
